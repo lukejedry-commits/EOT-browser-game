@@ -19,6 +19,7 @@ import {
 import { LIGHTING } from '../config/lighting.js';
 import { MOVEMENT } from '../config/movement.js';
 import { t } from '../core/dialogue.js';
+import { applyPourStep } from '../core/pour.js';
 import { sampleGamepadStick } from '../core/input.js';
 import { createAirPuff } from '../fx/puff.js';
 import { createEmberCloud } from '../fx/embers.js';
@@ -346,6 +347,7 @@ export function createRoute(R, {
     return best;
   }
 
+  let urnLinePlayed = false;
   function shatterUrns(pos, tier) {
     for (const urn of urns) {
       if (urn.broken) continue;
@@ -357,6 +359,10 @@ export function createRoute(R, {
       urn.mesh.scale.y = 0.3;
       wallet.grant(urn.value);
       orbs.burst({ x: urn.x, y: urn.y, z: urn.z }, 'soul', 6);
+      if (!urnLinePlayed) {
+        urnLinePlayed = true;
+        requestBark(subtitles, 'urn_break');
+      }
     }
     if (!coralBroken && tier >= 3 && Math.hypot(pos.x - CORAL_WALL.x, pos.z - CORAL_WALL.z) < 2.4) {
       coralBroken = true;
@@ -423,7 +429,7 @@ export function createRoute(R, {
     get prompt() {
       if (subtitle.id) return t(subtitle.id);
       const pos = readTranslation(actor.body);
-      if (!shopId && nearestBrazier(pos)) return 'Brazier';
+      if (!shopId && nearestBrazier(pos)) return t('brazier_prompt');
       if (wedged && pos.z > 79 && pos.z < 83 && Math.abs(pos.x) < 2.4) return 'Crouch';
       const lore = Math.hypot(pos.x - LORE_POINT.x, pos.z - LORE_POINT.z);
       if (lore < 1.6 && pos.y > 1.6) return t('lore_dagon_hands');
@@ -436,16 +442,37 @@ export function createRoute(R, {
     get shopId() { return shopId; },
     orbs() { return wallet.orbs(); },
     shopState() {
+      const snap = wallet.snapshot();
       return {
         id: shopId,
-        orbs: wallet.orbs(),
-        owned: wallet.snapshot().owned,
+        orbs: snap.orbs,
+        owned: snap.owned,
+        poured: snap.poured,
         tier: wallet.chargeTier(),
         hp: wallet.maxHp(),
         wrath: wallet.wrathCost(),
       };
     },
+    openShop(id = 'B1') { shopId = id || 'B1'; },
     closeShop() { shopId = null; },
+    /**
+     * One frame of the Soul pour. Partial amounts stay on the wallet, so
+     * closing the menu or dying does not give them back.
+     */
+    pour(id, progress, direction, dtMs) {
+      const result = applyPourStep(wallet, id, progress, direction, dtMs);
+      if (result.done) {
+        motor.unlockedChargeTier = Math.max(motor.unlockedChargeTier, wallet.chargeTier());
+        const brazier = braziers.find((item) => item.id === shopId);
+        if (brazier) lights.flareBrazier(brazier.light);
+        if (Math.random() < 0.4) {
+          requestBark(subtitles, 'brazier_bought');
+          result.bark = 'brazier_bought';
+        }
+      }
+      return result;
+    },
+    tickShop(dtMs) { lights.step(dtMs, 0); },
     purchase(id) {
       const bought = wallet.buy(id);
       if (!bought) return false;

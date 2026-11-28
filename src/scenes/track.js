@@ -123,7 +123,7 @@ export function createLights(scene, config = LIGHTING) {
       if (point.brazier) {
         const flare = flareMs.get(point.id) ?? 0;
         const flicker = 0.82 + 0.18 * Math.sin(clockMs * 0.013 + index * 1.7);
-        color = flare > 0 ? 0x6e1208 : 0xff7a1a;
+        color = flare > 0 ? 0xc81e0a : 0xff7a1a;
         intensity = point.intensity * (flare > 0 ? 2.6 : flicker);
       }
       light.color.setHex(color);

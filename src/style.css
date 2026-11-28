@@ -197,29 +197,179 @@ form[data-settings] select {
 
 form[data-settings] button { margin-top: 8px; width: 100%; }
 
+#brazier[hidden] { display: none !important; }
+
 #brazier {
   position: fixed;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
+  inset: 0;
   z-index: 6;
-  width: min(420px, calc(100vw - 32px));
-  padding: 16px 18px;
-  background: rgba(12, 10, 14, 0.92);
-  border: 1px solid rgba(255, 122, 26, 0.7);
+  display: grid;
+  place-items: center;
+  background: rgba(6, 4, 8, 0.55);
+  color: var(--ink);
+  user-select: none;
+}
+
+#brazier.is-blur { backdrop-filter: blur(5px); }
+
+#brazier .forge {
+  position: relative;
+  width: min(960px, calc(100vw - 28px));
+  max-height: calc(100vh - 20px);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  padding: 18px 20px 14px;
+  background: rgba(12, 9, 10, 0.94);
+  border: 1px solid rgba(255, 122, 26, 0.75);
+  box-shadow: 0 0 0 1px rgba(200, 30, 10, 0.25);
+}
+
+#brazier .forge-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 16px;
+}
+
+#brazier h2 {
+  margin: 0;
+  font-size: 22px;
+  letter-spacing: 0.04em;
+  color: var(--ember);
+}
+
+#brazier .souls {
+  margin: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+#brazier .souls span {
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+#brazier .souls strong {
+  font-size: 32px;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
   color: var(--ink);
 }
 
-#brazier h2 { margin: 0 0 6px; font-size: 18px; color: var(--ember); }
-#brazier ul { list-style: none; margin: 10px 0; padding: 0; display: grid; gap: 6px; }
-#brazier button {
-  width: 100%;
-  padding: 8px 10px;
-  background: #1c1816;
-  color: var(--ink);
-  border: 1px solid rgba(255, 122, 26, 0.4);
+#brazier .souls.pulse strong { animation: soul-pulse 0.35s ease-in-out infinite; }
+
+#brazier .columns {
+  display: grid;
+  grid-template-columns: minmax(240px, 0.9fr) minmax(280px, 1.1fr);
+  gap: 22px;
+  min-height: 0;
 }
-#brazier button:disabled { color: var(--muted); }
+
+#brazier .list {
+  overflow: auto;
+  padding-right: 4px;
+}
+
+#brazier .group {
+  margin: 12px 0 4px;
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+#brazier .row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 28px 1fr auto;
+  gap: 8px;
+  align-items: center;
+  margin: 0 0 6px;
+  padding: 8px 10px;
+  text-align: left;
+  font: inherit;
+  color: var(--ink);
+  background: #1a1513;
+  border: 1px solid rgba(255, 122, 26, 0.28);
+  cursor: pointer;
+}
+
+#brazier .row.selected {
+  border-color: var(--ember);
+  background: rgba(255, 122, 26, 0.14);
+}
+
+#brazier .row.locked { opacity: 0.42; }
+#brazier .row .icon { width: 24px; height: 24px; display: grid; }
+#brazier .row .icon svg { width: 24px; height: 24px; }
+#brazier .row .name { font-size: 15px; }
+
+#brazier .pips { display: inline-flex; gap: 4px; }
+#brazier .pips i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #3a332e;
+  box-shadow: inset 0 0 0 1px rgba(255, 122, 26, 0.45);
+}
+#brazier .pips i.on { background: var(--ember); }
+#brazier .pips.big { margin: 4px 0 8px; }
+#brazier .pips.big i { width: 10px; height: 10px; }
+
+#brazier .detail { min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+#brazier .detail h3 { margin: 0; font-size: 26px; font-weight: 600; }
+#brazier .detail p { margin: 4px 0; color: var(--muted); }
+#brazier .detail [data-status] { color: var(--ink); }
+#brazier .partial { color: var(--ember); font-variant-numeric: tabular-nums; }
+#brazier .bark { min-height: 1.2em; color: var(--ember); font-style: italic; }
+
+#brazier .gauge {
+  position: relative;
+  flex: 1;
+  min-height: 240px;
+  height: min(420px, 48vh);
+  margin-top: 8px;
+  touch-action: none;
+  cursor: pointer;
+}
+
+#brazier .gauge canvas { width: 100%; height: 100%; display: block; }
+#brazier .gauge.shudder { animation: gauge-shudder 0.2s linear; }
+#brazier .gauge.owned { filter: saturate(0.7); }
+
+#brazier .hints {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+#brazier .motes {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+@keyframes soul-pulse {
+  50% { color: #ff5a1a; }
+}
+
+@keyframes gauge-shudder {
+  25% { transform: translateX(-2px); }
+  75% { transform: translateX(2px); }
+}
+
+@media (max-width: 760px) {
+  #brazier .columns { grid-template-columns: 1fr; }
+  #brazier .gauge { height: 220px; min-height: 180px; }
+}
 
 #perf { position: fixed; top: 8px; left: 8px; z-index: 7; }
 

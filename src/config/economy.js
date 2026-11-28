@@ -56,12 +56,19 @@ export const BRAZIERS = [
 
 export const CORAL_WALL = { x: -4, y: 1.15, z: 85.7, w: 3.2, h: 2.3, d: 0.45 };
 
+/** Screen groups. Display names come from dialogue.json, not from `name`. */
+export const SHOP_GROUPS = [
+  { id: 'glaive', label: 'Glaive' },
+  { id: 'magic', label: 'Magic' },
+  { id: 'body', label: 'Body' },
+];
+
 export const SHOP = [
-  { id: 'charge2', name: 'Ember Charge II', cost: 250, needs: null },
-  { id: 'charge3', name: 'Ember Charge III', cost: 350, needs: 'charge2' },
-  { id: 'light5', name: '5th light hit', cost: 300, needs: null },
-  { id: 'wrath', name: 'Cheaper Ember Wrath', cost: 300, needs: null },
-  { id: 'hp', name: '+25 HP', cost: 400, needs: null },
+  { id: 'charge2', group: 'glaive', gauge: 'glaive', nameId: 'brazier_tier2_name', descId: 'brazier_tier2_desc', name: 'Charge II', cost: 250, needs: null, pips: 2 },
+  { id: 'charge3', group: 'glaive', gauge: 'glaive', nameId: 'brazier_tier3_name', descId: 'brazier_tier3_desc', name: 'Charge III', cost: 350, needs: 'charge2', pips: 3 },
+  { id: 'light5', group: 'glaive', gauge: 'glaive', nameId: 'brazier_light5_name', descId: 'brazier_light5_desc', name: 'Fifth Cut', cost: 300, needs: null, pips: 1 },
+  { id: 'wrath', group: 'magic', gauge: 'glaive', nameId: 'brazier_wrath_name', descId: 'brazier_wrath_desc', name: 'Cheaper Wrath', cost: 300, needs: null, pips: 1 },
+  { id: 'hp', group: 'body', gauge: 'chest', nameId: 'brazier_hp_name', descId: 'brazier_hp_desc', name: 'Tempered Flesh', cost: 400, needs: null, pips: 1 },
 ];
 
 export const BASE_HP = 100;
@@ -113,9 +120,34 @@ export function totalRedOrbs(sources = redOrbSources()) {
   return sources.reduce((sum, source) => sum + source.red, 0);
 }
 
+/** `?orbs=` debug wallet. Non-positive or non-numeric values start at 0. */
+export function startingOrbsFromQuery(raw) {
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+}
+
 export function createWallet(startingOrbs = 0) {
   const owned = new Set();
+  /** Souls already fed into an upgrade that is not finished yet. */
+  const poured = new Map();
   let orbs = Math.max(0, startingOrbs | 0);
+
+  function itemFor(id) {
+    return SHOP.find((entry) => entry.id === id);
+  }
+
+  function pouredOf(id) {
+    return poured.get(id) ?? 0;
+  }
+
+  function pouredObject() {
+    const out = {};
+    for (const [id, amount] of poured) {
+      if (amount > 0) out[id] = amount;
+    }
+    return out;
+  }
+
   return {
     orbs() { return orbs; },
     grant(amount) {
@@ -123,6 +155,9 @@ export function createWallet(startingOrbs = 0) {
       return orbs;
     },
     owns(id) { return owned.has(id); },
+    poured(id) {
+      return id == null ? pouredObject() : pouredOf(id);
+    },
     chargeTier() {
       if (owned.has('charge3')) return 3;
       if (owned.has('charge2')) return 2;
@@ -132,25 +167,69 @@ export function createWallet(startingOrbs = 0) {
     maxHp() { return BASE_HP + (owned.has('hp') ? HP_BONUS : 0); },
     wrathCost() { return owned.has('wrath') ? WRATH_MP_CHEAP : WRATH_MP; },
     canBuy(id) {
-      const item = SHOP.find((entry) => entry.id === id);
+      const item = itemFor(id);
       if (!item || owned.has(id)) return false;
       if (item.needs && !owned.has(item.needs)) return false;
       return orbs >= item.cost;
     },
     buy(id) {
       if (!this.canBuy(id)) return false;
-      const item = SHOP.find((entry) => entry.id === id);
+      if (pouredOf(id) > 0) return false;
+      const item = itemFor(id);
       orbs -= item.cost;
       owned.add(id);
       return true;
     },
+    /** Move free Souls into an unfinished upgrade. Returns the amount moved. */
+    invest(id, amount) {
+      const item = itemFor(id);
+      const souls = amount | 0;
+      if (!item || souls <= 0 || owned.has(id)) return 0;
+      if (item.needs && !owned.has(item.needs)) return 0;
+      const room = item.cost - pouredOf(id);
+      const moved = Math.min(souls, orbs, Math.max(0, room));
+      if (moved <= 0) return 0;
+      orbs -= moved;
+      poured.set(id, pouredOf(id) + moved);
+      return moved;
+    },
+    /** Pull Souls back out of an unfinished upgrade. Finished buys stay spent. */
+    withdraw(id, amount) {
+      const souls = amount | 0;
+      if (souls <= 0 || owned.has(id)) return 0;
+      const moved = Math.min(souls, pouredOf(id));
+      if (moved <= 0) return 0;
+      const left = pouredOf(id) - moved;
+      if (left <= 0) poured.delete(id);
+      else poured.set(id, left);
+      orbs += moved;
+      return moved;
+    },
+    /** Own the upgrade once the poured Souls cover the cost. */
+    finish(id) {
+      const item = itemFor(id);
+      if (!item || owned.has(id)) return false;
+      if (item.needs && !owned.has(item.needs)) return false;
+      if (pouredOf(id) < item.cost) return false;
+      const extra = pouredOf(id) - item.cost;
+      if (extra > 0) orbs += extra;
+      poured.delete(id);
+      owned.add(id);
+      return true;
+    },
     snapshot() {
-      return { orbs, owned: [...owned] };
+      return { orbs, owned: [...owned], poured: pouredObject() };
     },
     restore(snapshot) {
       orbs = Math.max(0, snapshot?.orbs ?? 0);
       owned.clear();
+      poured.clear();
       for (const id of snapshot?.owned ?? []) owned.add(id);
+      const saved = snapshot?.poured ?? {};
+      for (const id of Object.keys(saved)) {
+        const amount = saved[id] | 0;
+        if (amount > 0 && !owned.has(id)) poured.set(id, amount);
+      }
     },
   };
 }

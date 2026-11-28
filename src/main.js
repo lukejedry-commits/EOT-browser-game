@@ -12,6 +12,7 @@ import { loadRapier } from './physics/world.js';
 import { createRoute } from './scenes/route.js';
 import { createStressScene } from './scenes/stress.js';
 import { createMenus } from './ui/menus.js';
+import { startingOrbsFromQuery } from './config/economy.js';
 import { createBrazierMenu } from './ui/brazier.js';
 import './style.css';
 
@@ -24,8 +25,7 @@ const enemyQuery = Number(params.get('enemies'));
 const enemyCount = Number.isFinite(enemyQuery) && enemyQuery > 0 ? enemyQuery : 0;
 const tierQuery = Number(params.get('tiers'));
 const unlockedChargeTier = tierQuery === 2 || tierQuery === 3 ? tierQuery : 1;
-const orbQuery = Number(params.get('orbs'));
-const startingOrbs = Number.isFinite(orbQuery) && orbQuery > 0 ? Math.floor(orbQuery) : 0;
+const startingOrbs = startingOrbsFromQuery(params.get('orbs'));
 
 const canvas = document.querySelector('#view');
 const ui = document.querySelector('#ui');
@@ -36,7 +36,7 @@ stamp.textContent = BUILD_ID;
 const settings = createSettingsStore(localStorage, navigator);
 const input = createInputBuffer();
 
-/** @type {'menu' | 'play' | 'pause'} */
+/** @type {'menu' | 'play' | 'pause' | 'brazier'} */
 let mode = 'menu';
 let renderer = null;
 let sceneApi = null;
@@ -93,11 +93,15 @@ const loop = createLoop({
     }
     const prompt = document.querySelector('#prompt');
     if (prompt) {
-      const text = sceneApi.prompt || '';
-      const opacity = sceneApi.subtitleOpacity ?? (text ? 1 : 0);
-      prompt.hidden = !text || opacity <= 0.02;
-      prompt.textContent = text;
-      prompt.style.opacity = String(opacity);
+      if (mode === 'brazier') {
+        prompt.hidden = true;
+      } else {
+        const text = sceneApi.prompt || '';
+        const opacity = sceneApi.subtitleOpacity ?? (text ? 1 : 0);
+        prompt.hidden = !text || opacity <= 0.02;
+        prompt.textContent = text;
+        prompt.style.opacity = String(opacity);
+      }
     }
     if (hint && mode === 'play') {
       const fade = sceneApi.hintOpacity ?? 1;
@@ -110,7 +114,8 @@ const loop = createLoop({
     if (inputDebug) paintInput(lastEvents);
     if (mode === 'play' && sceneApi?.shopId) {
       mode = 'brazier';
-      brazier.show(sceneApi.shopState());
+      hint.hidden = true;
+      brazier.show();
     }
     lastEvents = [];
   },
@@ -212,10 +217,14 @@ function quit() {
 }
 
 const brazier = createBrazierMenu(document.querySelector('#app'), {
-  onBuy(id) {
-    sceneApi?.purchase(id);
-    if (sceneApi?.shopState) brazier.show(sceneApi.shopState());
-  },
+  t,
+  isKeyDown: (code) => input.isDown(code),
+  quality: () => settings.get().quality,
+  getState: () => sceneApi?.shopState?.() ?? null,
+  pour: (id, progress, direction, dtMs) => (
+    sceneApi?.pour?.(id, progress, direction, dtMs) ?? null
+  ),
+  onTick: (dtMs) => sceneApi?.tickShop?.(dtMs),
   onClose() {
     sceneApi?.closeShop();
     brazier.hide();
