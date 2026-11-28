@@ -9,7 +9,6 @@ import {
   saphEntranceHoldSeconds,
 } from '../src/camera/holds.js';
 import { createCameraRig } from '../src/camera/rig.js';
-import { evaluateShot } from '../src/camera/shots.js';
 import {
   LOOK_SETTLE_S,
   POSITION_SETTLE_S,
@@ -21,7 +20,8 @@ import {
 } from '../src/camera/spring.js';
 import { stepGroundY } from '../src/camera/vertical.js';
 import { ZONE_EXIT_MARGIN, selectZone } from '../src/camera/zones.js';
-import { CAMERA_ZONES, URN_TARGETS, zoneById } from '../src/camera/zone-data.js';
+import { BRAZIERS, CORAL_WALL, MAIN_URNS, OPTIONAL_URNS } from '../src/config/economy.js';
+import { CAMERA_ZONES } from '../src/camera/zone-data.js';
 import { loadRapier } from '../src/physics/world.js';
 import { GATE_SUBJECTS, ROUTE_POINTS } from '../src/scenes/level-data.js';
 import { createRoute } from '../src/scenes/route.js';
@@ -300,45 +300,75 @@ describe('puzzle:clues-all', () => {
     route.dispose();
   }, 20000);
 
-  it('colonnade shot frames the urn B and urn M1 target points', () => {
-    const zone = zoneById('cam_colonnade');
-    const shot = evaluateShot(zone, {
-      player: { x: 0, y: 1.2, z: 30 },
-      groundY: 1.2,
-      railLatch: 30,
-      aspect: 16 / 9,
+  it('frames M1 (lip) from the colonnade and urn B from the corridor crawl', async () => {
+    const R = await loadRapier();
+    const route = createRoute(R);
+    let player = null;
+    route.world.forEachRigidBody((body) => {
+      if (body.isKinematic()) player = body;
     });
-    const fov = (shot.fov * Math.PI) / 180;
-    for (const target of [URN_TARGETS.b, URN_TARGETS.m1]) {
-      const projected = projectNdc(shot.position, shot.lookAt, fov, 16 / 9, target);
-      expect(Math.abs(projected.ndcX), target.id).toBeLessThan(1);
-      expect(Math.abs(projected.ndcY), target.id).toBeLessThan(1);
-      expect(projected.behind, target.id).toBe(false);
-      expect(target.built, target.id).toBe(false);
-    }
-  });
+    const lip = MAIN_URNS.find((urn) => urn.id === 'lip');
+    const urnB = OPTIONAL_URNS.find((urn) => urn.id === 'B');
+    const see = (subject, slack) => {
+      route.camera.aspect = 16 / 9;
+      route.present(1, 16, false);
+      route.camera.updateMatrixWorld(true);
+      const ndc = new THREE.Vector3(subject.x, subject.y, subject.z).project(route.camera);
+      expect(Math.abs(ndc.x), subject.id).toBeLessThan(1);
+      expect(Math.abs(ndc.y), subject.id).toBeLessThan(1);
+      expect(ndc.z, subject.id).toBeLessThan(1);
+      const mesh = route.scene.getObjectByName(`urn-${subject.id}`);
+      expect(mesh, subject.id).toBeTruthy();
+      expect(rayHitsBefore(R, route.world, player, route.camera.position, subject, slack), subject.id).toBe(false);
+    };
 
-  it.todo('raycast colonnade urn meshes once the brazier work adds them');
+    const colonnade = ROUTE_POINTS.find((point) => point.zone === 'cam_colonnade');
+    route.place(colonnade);
+    expect(route.cameraName).toBe('cam_colonnade');
+    see(lip, 0.5);
 
-  it('antechamber stub aims at urn C, 3 m from Brazier 2', () => {
-    const zone = zoneById('cam_antechamber');
-    expect(zone.trigger).toBe(false);
-    expect(zone.todo).toMatch(/not built/i);
-    const brazier = zone.targets.find((target) => target.id === 'brazier-2');
-    const urn = zone.targets.find((target) => target.id === 'urn-c');
-    const wall = zone.targets.find((target) => target.id === 'coral-wall');
+    // Main put optional urn B under the corridor crawl (z 20.5), not in the
+    // colonnade. The side rail looking at the gap cannot hold both.
+    route.place({ x: urnB.x, y: 1.05, z: urnB.z });
+    expect(route.cameraName).toBe('cam_corridor');
+    see(urnB, 0.5);
+    route.dispose();
+  }, 20000);
+
+  it('antechamber shot sees Brazier 2, the coral wall, and urn C', async () => {
+    const R = await loadRapier();
+    const route = createRoute(R);
+    let player = null;
+    route.world.forEachRigidBody((body) => {
+      if (body.isKinematic()) player = body;
+    });
+    const brazier = BRAZIERS.find((item) => item.id === 'B2');
+    const urn = OPTIONAL_URNS.find((item) => item.id === 'C');
     expect(Math.hypot(urn.x - brazier.x, urn.z - brazier.z)).toBeCloseTo(3, 5);
-    expect(Math.hypot(wall.x - brazier.x, wall.z - brazier.z)).toBeCloseTo(3, 5);
-    const shot = evaluateShot(zone, { player: { x: 0, y: 1, z: 88 }, groundY: 1, aspect: 16 / 9 });
-    const fov = (shot.fov * Math.PI) / 180;
-    for (const target of [brazier, urn, wall]) {
-      const projected = projectNdc(shot.position, shot.lookAt, fov, 16 / 9, target);
-      expect(Math.abs(projected.ndcX), target.id).toBeLessThan(1);
-      expect(Math.abs(projected.ndcY), target.id).toBeLessThan(1);
+    route.place({ x: brazier.x, y: 1.05, z: brazier.z });
+    route.camera.aspect = 16 / 9;
+    route.present(1, 16, false);
+    route.camera.updateMatrixWorld(true);
+    expect(route.cameraName).toBe('cam_antechamber');
+    const subjects = [
+      brazier,
+      urn,
+      { id: 'coral-wall', x: CORAL_WALL.x, y: CORAL_WALL.y, z: CORAL_WALL.z },
+    ];
+    for (const subject of subjects) {
+      const ndc = new THREE.Vector3(subject.x, subject.y, subject.z).project(route.camera);
+      expect(Math.abs(ndc.x), subject.id).toBeLessThan(1);
+      expect(Math.abs(ndc.y), subject.id).toBeLessThan(1);
+      expect(ndc.z, subject.id).toBeLessThan(1);
+      expect(
+        rayHitsBefore(R, route.world, player, route.camera.position, subject, 0.8),
+        subject.id,
+      ).toBe(false);
     }
-  });
-
-  it.todo('raycast the antechamber coral wall once that room exists on main');
+    expect(route.scene.getObjectByName('urn-C')).toBeTruthy();
+    expect(route.scene.getObjectByName('coral-wall')).toBeTruthy();
+    route.dispose();
+  }, 20000);
 });
 
 describe('Tide Gate intro does not freeze Korrath', () => {

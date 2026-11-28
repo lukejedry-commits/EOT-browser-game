@@ -4,19 +4,31 @@
  * and are never selected. Light ids match src/config/lighting.js.
  */
 
+import { BRAZIERS, CORAL_WALL, MAIN_URNS, OPTIONAL_URNS } from '../config/economy.js';
 import { GATE_SUBJECTS } from '../scenes/level-data.js';
+
+const urnLip = MAIN_URNS.find((urn) => urn.id === 'lip');
+const urnB = OPTIONAL_URNS.find((urn) => urn.id === 'B');
+const urnC = OPTIONAL_URNS.find((urn) => urn.id === 'C');
+const brazier2 = BRAZIERS.find((brazier) => brazier.id === 'B2');
 
 const Y6 = { minY: 0, maxY: 6 };
 const Y8 = { minY: 0, maxY: 8 };
 
-/** Urn and brazier aim points. `built: false` until the brazier meshes land. */
+/** Aim points for the urn meshes in src/config/economy.js. M1 is `lip`. */
 export const URN_TARGETS = {
-  b: { id: 'urn-b', x: 3.2, y: 0.75, z: 34, built: false, note: 'glow behind the 1.3 m beam' },
-  m1: { id: 'urn-m1', x: 0.4, y: 0.55, z: 37.1, built: false, note: 'far lip past the gap' },
-  c: { id: 'urn-c', x: 3, y: 0.8, z: 88, built: false, note: 'coral wall 3 m from Brazier 2' },
-  coral: { id: 'coral-wall', x: 3, y: 1.2, z: 88, built: false, note: '3 m from Brazier 2' },
-  brazier2: { id: 'brazier-2', x: 0, y: 1.1, z: 88, built: false },
-  brazier1: { id: 'brazier-1', x: 0, y: 1.0, z: 64, built: false },
+  b: { ...urnB, id: 'urn-B', built: true, note: 'optional urn B, corridor crawl on main' },
+  m1: { ...urnLip, id: 'urn-lip', built: true, note: 'main-path urn nearest the colonnade (M1)' },
+  c: { ...urnC, id: 'urn-C', built: true },
+  coral: {
+    id: 'coral-wall',
+    x: CORAL_WALL.x,
+    y: CORAL_WALL.y,
+    z: CORAL_WALL.z,
+    built: true,
+  },
+  brazier2: { ...brazier2, id: 'brazier-B2', built: true },
+  brazier1: { ...BRAZIERS.find((brazier) => brazier.id === 'B1'), id: 'brazier-B1', built: true },
 };
 
 export const CAMERA_ZONES = [
@@ -58,6 +70,7 @@ export const CAMERA_ZONES = [
     // Stop before the low crawl solid (z 18–21, top y 2.9).
     zClamp: { min: 0.5, max: 17.2 },
     deadZone: 1.5,
+    targets: [URN_TARGETS.b],
   },
   {
     id: 'cam_colonnade',
@@ -80,7 +93,6 @@ export const CAMERA_ZONES = [
       { id: 'near-lip', x: 0, y: 0.35, z: 32, built: true },
       { id: 'beam', x: 0, y: 0.45, z: 34.125, built: true },
       { id: 'far-lip', x: 0, y: 0.4, z: 36.6, built: true },
-      URN_TARGETS.b,
       URN_TARGETS.m1,
     ],
   },
@@ -194,17 +206,17 @@ export const CAMERA_ZONES = [
   {
     id: 'cam_antechamber',
     type: 'fixed',
-    priority: 0,
+    priority: 3,
     fov: 50,
-    pitch: 30,
+    pitch: 26,
     blendIn: 0.5,
     light: 'cam_boss',
     tags: [],
-    trigger: false,
-    position: { x: -2.4, y: 3.5, z: 86.4 },
-    lookAt: { x: 1.2, y: 1.1, z: 88.5 },
+    // West pocket around Brazier 2. Off the x=0 route samples.
+    bounds: { minX: -8, maxX: -1.2, minY: 0, maxY: 6, minZ: 82.6, maxZ: 89.2 },
+    position: { x: -1, y: 3.5, z: 82.2 },
+    lookAt: { x: -4, y: 1.1, z: 86.2 },
     targets: [URN_TARGETS.brazier2, URN_TARGETS.c, URN_TARGETS.coral],
-    todo: 'Brazier 2 antechamber is not built. Urn C sits 3 m from the brazier.',
   },
   {
     id: 'cam_boss',
