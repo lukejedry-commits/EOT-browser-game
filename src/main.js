@@ -12,7 +12,9 @@ import { loadRapier } from './physics/world.js';
 import { createRoute } from './scenes/route.js';
 import { createStressScene } from './scenes/stress.js';
 import { createMenus } from './ui/menus.js';
+import { godFromQuery, priestCountFromQuery } from './config/damage.js';
 import { startingOrbsFromQuery } from './config/economy.js';
+import { paintHud } from './ui/hud.js';
 import { createBrazierMenu } from './ui/brazier.js';
 import './style.css';
 
@@ -23,6 +25,8 @@ const camDebug = params.get('cam') === 'debug';
 const inputDebug = params.get('input') === '1';
 const enemyQuery = Number(params.get('enemies'));
 const enemyCount = Number.isFinite(enemyQuery) && enemyQuery > 0 ? enemyQuery : 0;
+const godMode = godFromQuery(params.get('god'));
+const priestCount = priestCountFromQuery(params.get('priests'));
 const tierQuery = Number(params.get('tiers'));
 const unlockedChargeTier = tierQuery === 2 || tierQuery === 3 ? tierQuery : 1;
 const startingOrbs = startingOrbsFromQuery(params.get('orbs'));
@@ -110,6 +114,10 @@ const loop = createLoop({
     }
     const action = document.querySelector('#action-readout');
     if (action) action.textContent = sceneApi.actionText || '';
+    const hud = sceneApi.hudState?.();
+    paintHud(document.querySelector('#app'), hud
+      ? { ...hud, visible: mode === 'play' || mode === 'pause' }
+      : { visible: false });
     paintEdges(sceneApi.edgeMarkers?.() ?? []);
     if (inputDebug) paintInput(lastEvents);
     if (mode === 'play' && sceneApi?.shopId) {
@@ -176,7 +184,7 @@ async function play() {
     sceneApi?.dispose();
     sceneApi = stressEnabled
       ? createStressScene(R)
-      : createRoute(R, { camDebug, unlockedChargeTier, enemyCount, startingOrbs });
+      : createRoute(R, { camDebug, unlockedChargeTier, enemyCount, startingOrbs, godMode, priestCount });
     applySize();
     checkpoint.save(sceneApi.captureState());
     setMode('play');

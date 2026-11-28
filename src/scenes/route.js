@@ -6,7 +6,13 @@ import { createCameraRig } from '../camera/rig.js';
 import { CAMERA_ZONES, triggerZones } from '../camera/zone-data.js';
 import { KEYMAP, createActionResolver, axisFromKeys } from '../config/keymap.js';
 import { createSubtitleState, requestBark, stepHint, stepSubtitles } from '../config/subtitles.js';
-import { chargeGlow, createCombatClock } from '../config/combat.js';
+import { chargeGlow, createCombatClock, rollHasIFrame } from '../config/combat.js';
+import {
+  KNOCKBACK,
+  PRIEST,
+  VITALS,
+  hitStopFor,
+} from '../config/damage.js';
 import {
   BRAZIERS,
   CORAL_WALL,
@@ -14,10 +20,12 @@ import {
   MAIN_URNS,
   OPTIONAL_URNS,
   createWallet,
+  otherDropsFor,
   redOrbsForDrop,
 } from '../config/economy.js';
 import { LIGHTING } from '../config/lighting.js';
 import { MOVEMENT } from '../config/movement.js';
+import { checkpoint } from '../core/checkpoint.js';
 import { t } from '../core/dialogue.js';
 import { applyPourStep } from '../core/pour.js';
 import { sampleGamepadStick } from '../core/input.js';
@@ -56,7 +64,22 @@ import {
   stepJump,
 } from '../player/motor.js';
 import { createVentState, startVent, stepVent, ventAllowsRoll, ventBlocksCombat, ventSpeedScale } from '../player/vent.js';
+import { createVitals } from '../player/vitals.js';
+import { createFallState, gapRespawn } from '../player/fall.js';
+import { createPickups } from '../combat/drops.js';
+import { judgePriestStrike, playerStrikeHits } from '../combat/exchange.js';
+import {
+  hurtPriest,
+  priestAttackers,
+  separatePriests,
+  shovePriest,
+  spawnPriests,
+  staggerPriest,
+  stepPriest,
+  tryGrab,
+} from '../combat/priest.js';
 import { createLights, createTracker, disposeResources } from './track.js';
+import { createPickupView, createPriestView } from './priest-view.js';
 
 const RADIUS = 0.35;
 const IDENTITY = { x: 0, y: 0, z: 0, w: 1 };
@@ -70,6 +93,8 @@ export function createRoute(R, {
   unlockedChargeTier = 1,
   enemyCount = 0,
   startingOrbs = 0,
+  godMode = false,
+  priestCount = 3,
 } = {}) {
   const world = createWorld(R);
   const scene = new THREE.Scene();
@@ -184,6 +209,8 @@ export function createRoute(R, {
   visual(0.55, 0.42, 0.48, LORE_POINT.x - 0.85, THRESHOLD_HEIGHT + 0.21, LORE_POINT.z, 0x6d675e);
 
   const wallet = createWallet(startingOrbs);
+  const vitals = createVitals({ maxHp: wallet.maxHp(), god: godMode });
+  const fall = createFallState();
   const urns = [...MAIN_URNS, ...OPTIONAL_URNS].map((urn) => {
     const mat = new THREE.MeshStandardMaterial({
       color: 0x4c433c,
@@ -273,6 +300,19 @@ export function createRoute(R, {
     });
   }
 
+  const priests = spawnPriests(priestCount);
+  const priestView = priestCount > 0 ? createPriestView(scene, Math.max(priestCount, 1)) : null;
+  const pickups = createPickups();
+  const pickupView = priestCount > 0 ? createPickupView(scene) : null;
+  if (priestView) {
+    for (const geo of priestView.geometries) geometries.add(geo);
+    for (const mat of priestView.materials) materials.add(mat);
+  }
+  if (pickupView) {
+    for (const geo of pickupView.geometries) geometries.add(geo);
+    for (const mat of pickupView.materials) materials.add(mat);
+  }
+
   if (camDebug) {
     for (const zone of zones) {
       const box = zone.bounds;
@@ -325,6 +365,15 @@ export function createRoute(R, {
   const actions = createActionResolver(KEYMAP, () => motor.unlockedChargeTier);
   const combat = createCombatClock(undefined, { lightCount: () => wallet.lightCount() });
   const vent = createVentState();
+  let blocking = false;
+  let heavyTier = 1;
+  let hitStopMs = 0;
+  let hitStopId = null;
+  let knockMs = 0;
+  let knockX = 0;
+  let knockZ = 0;
+  let brazierMarked = false;
+  const struckPriests = new Set();
   const subtitles = createSubtitleState();
   let subtitle = { id: null, opacity: 0, light: 0 };
   let hintMoveMs = 0;
@@ -412,6 +461,172 @@ export function createRoute(R, {
     figure.scale.y = height / MOVEMENT.standHeight;
   }
 
+  function syncMaxHp() {
+    const next = wallet.maxHp();
+    const prev = vitals.maxHp();
+    if (next === prev) return;
+    vitals.setMaxHp(next, { grant: Math.max(0, next - prev) });
+  }
+
+  function liveAttackers() {
+    return [...dummies, ...priestAttackers(priests)];
+  }
+
+  function rollInvulnerable() {
+    if (motor.dodgeMs <= 0) return false;
+    return rollHasIFrame(MOVEMENT.dodgeMs - motor.dodgeMs);
+  }
+
+  function placePlayer(position, facing) {
+    teleportBody(actor.body, position);
+    actor.vy = 0;
+    actor.grounded = true;
+    motor.vx = 0;
+    motor.vz = 0;
+    motor.vy = 0;
+    motor.recoverMs = 0;
+    motor.dodgeMs = 0;
+    if (facing != null) motor.facing = facing;
+    motor.crouching = false;
+    blocking = false;
+    knockMs = 0;
+    applyHeight();
+    tracker.snap(playerTrack);
+    rig.snap(position, true);
+    const zone = CAMERA_ZONES.find((item) => item.id === rig.zoneId);
+    lights.setZone(zone?.light ?? rig.zoneId);
+    latch = null;
+    basis = basisFromLook(rig.aimShot.position, rig.aimShot.lookAt);
+  }
+
+  function applySnapshot(state) {
+    const position = state?.player ?? SPAWN;
+    placePlayer(position, state?.facing ?? 0);
+    const savedTier = state?.player?.unlockedChargeTier;
+    if (savedTier === 1 || savedTier === 2 || savedTier === 3) motor.unlockedChargeTier = savedTier;
+    wedged = Boolean(state?.wedged);
+    syncGate();
+    if (state?.vitals) vitals.restore(state.vitals);
+    else if (vitals.dead()) vitals.refill();
+    syncMaxHp();
+    safe = { ...position, y: position.y ?? SPAWN.y };
+  }
+
+  function capture() {
+    return {
+      scene: 'route',
+      player: {
+        ...readTranslation(actor.body),
+        unlockedChargeTier: motor.unlockedChargeTier,
+      },
+      facing: motor.facing,
+      crouching: motor.crouching,
+      wedged,
+      vitals: vitals.snapshot(),
+    };
+  }
+
+  function restartAtCheckpoint() {
+    applySnapshot(checkpoint.restore());
+    requestBark(subtitles, 'bark_low_hp');
+  }
+
+  function rememberSafe(position) {
+    const overGap = position.z > GAP.minZ && position.z < GAP.maxZ && Math.abs(position.x) < 4;
+    if (actor.grounded && !overGap && position.y >= GAP.killY) safe = { ...position };
+  }
+
+  function finishFall(result) {
+    if (result.event === 'death') {
+      restartAtCheckpoint();
+      return;
+    }
+    if (result.event === 'gap') {
+      const outcome = vitals.apply(result.damage, { source: 'fall' });
+      if (outcome.died) {
+        restartAtCheckpoint();
+        return;
+      }
+      placePlayer(gapRespawn(safe));
+    }
+  }
+
+  function dropPriestLoot(priest) {
+    const red = redOrbsForDrop(PRIEST.dropKind);
+    if (red > 0) wallet.grant(red);
+    const extra = otherDropsFor(PRIEST.dropKind);
+    pickups.spawn(priest, extra);
+    orbs.burst({ x: priest.x, y: priest.y + 0.8, z: priest.z }, 'soul', 6);
+    if (extra.health) orbs.burst({ x: priest.x, y: priest.y + 0.6, z: priest.z }, 'health', 3);
+    if (extra.mp) orbs.burst({ x: priest.x, y: priest.y + 0.6, z: priest.z }, 'mp', 3);
+  }
+
+  function stepPriests(position, dtMs, frozen) {
+    const player = { x: position.x, z: position.z };
+    for (const priest of priests) {
+      if (frozen && priest.id === hitStopId) continue;
+      const events = stepPriest(priest, dtMs, player);
+      for (const event of events) {
+        if (event.type === 'drop') dropPriestLoot(priest);
+      }
+    }
+    separatePriests(priests);
+  }
+
+  function resolvePlayerHits(position) {
+    if (!combat.hitActive() || vitals.dead()) return;
+    const hits = playerStrikeHits(position, motor.facing, combat.moveId(), priests, struckPriests, heavyTier);
+    for (const hit of hits) {
+      const priest = priests.find((item) => item.id === hit.id);
+      if (!priest) continue;
+      const result = hurtPriest(priest, hit.damage);
+      vitals.gainMp(hit.moveId === 'heavy' ? VITALS.heavyMp : VITALS.lightMp);
+      shovePriest(priest, priest.x - position.x, priest.z - position.z, hit.knockback);
+      hitStopMs = hitStopFor(hit.moveId);
+      hitStopId = priest.id;
+      if (result.killed && hit.moveId === 'heavy') requestBark(subtitles, 'bark_heavy_kill');
+    }
+  }
+
+  function resolvePriestHits(position) {
+    if (vitals.dead() || fall.busy()) return;
+    for (const priest of priests) {
+      const verdict = judgePriestStrike(priest, position, {
+        god: godMode,
+        iFrame: vitals.iFrame() || rollInvulnerable(),
+        parrying: combat.moveId() === 'parry' && combat.phase() === 'active',
+        blocking,
+        facing: motor.facing,
+      });
+      if (verdict === 'miss') continue;
+      priest.struck = true;
+      if (verdict === 'parry') {
+        staggerPriest(priest);
+        vitals.gainMp(VITALS.parryMp);
+        hitStopMs = hitStopFor('light');
+        hitStopId = priest.id;
+        continue;
+      }
+      if (verdict !== 'hit') continue;
+      const outcome = vitals.apply(PRIEST.swingDamage, { source: 'hit' });
+      const dx = position.x - priest.x;
+      const dz = position.z - priest.z;
+      const len = Math.hypot(dx, dz) || 1;
+      knockX = (dx / len) * KNOCKBACK.priest;
+      knockZ = (dz / len) * KNOCKBACK.priest;
+      knockMs = KNOCKBACK.decayMs;
+      motor.recoverMs = Math.max(motor.recoverMs, VITALS.hitStunMs);
+      actions.cancelFromHit();
+      hitStopMs = hitStopFor('light');
+      hitStopId = priest.id;
+      requestBark(subtitles, 'bark_hurt');
+      if (vitals.takeLowBark() || outcome.died) requestBark(subtitles, 'bark_low_hp');
+      if (outcome.died) fall.forceDeath();
+    }
+  }
+
+  checkpoint.save(capture());
+
   return {
     name: 'route',
     scene,
@@ -438,7 +653,23 @@ export function createRoute(R, {
     get subtitleOpacity() { return subtitle.opacity; },
     get hintOpacity() { return hintOpacity; },
     get debugLines() { return debugLines; },
-    attackers() { return dummies; },
+    attackers() { return liveAttackers(); },
+    hudState() {
+      return {
+        visible: true,
+        hp: vitals.hp(),
+        maxHp: vitals.maxHp(),
+        mp: vitals.mp(),
+        maxMp: vitals.maxMp(),
+        souls: wallet.orbs(),
+        soulLabel: t('orb_hud_label'),
+        fade: fall.fade(),
+        low: vitals.lowHp(),
+      };
+    },
+    vitals() {
+      return { hp: vitals.hp(), maxHp: vitals.maxHp(), mp: vitals.mp(), dead: vitals.dead() };
+    },
     get shopId() { return shopId; },
     orbs() { return wallet.orbs(); },
     shopState() {
@@ -462,6 +693,7 @@ export function createRoute(R, {
     pour(id, progress, direction, dtMs) {
       const result = applyPourStep(wallet, id, progress, direction, dtMs);
       if (result.done) {
+        syncMaxHp();
         motor.unlockedChargeTier = Math.max(motor.unlockedChargeTier, wallet.chargeTier());
         const brazier = braziers.find((item) => item.id === shopId);
         if (brazier) lights.flareBrazier(brazier.light);
@@ -476,6 +708,7 @@ export function createRoute(R, {
     purchase(id) {
       const bought = wallet.buy(id);
       if (!bought) return false;
+      syncMaxHp();
       motor.unlockedChargeTier = Math.max(motor.unlockedChargeTier, wallet.chargeTier());
       const brazier = braziers.find((item) => item.id === shopId);
       if (brazier) lights.flareBrazier(brazier.light);
@@ -495,6 +728,19 @@ export function createRoute(R, {
     step(dtMs, ctx) {
       simMs += dtMs;
       subtitle = stepSubtitles(subtitles, dtMs);
+      if (fall.mode() !== 'play') {
+        const result = fall.step(dtMs, vitals.hp(), godMode);
+        if (result.event) finishFall(result);
+        if (fall.busy()) {
+          orbs.step(dtMs);
+          priestView?.sync(priests);
+          pickupView?.sync(pickups.list(), simMs);
+          return 0;
+        }
+      }
+      syncMaxHp();
+      const frozen = hitStopMs > 0;
+      if (frozen) hitStopMs = Math.max(0, hitStopMs - dtMs);
       stepVent(vent, dtMs);
       const moving = Math.hypot(motor.vx, motor.vz) > 0.45;
       const hintState = stepHint(hintMoveMs, moving, dtMs);
@@ -517,17 +763,22 @@ export function createRoute(R, {
       const heavy = resolved.find((item) => item.action === 'heavy');
       const attack = !locked && resolved.some((item) => item.action === 'light' || item.action === 'heavy' || item.action === 'wrath');
       const block = !locked && resolved.some((item) => item.action === 'block' || item.action === 'parry');
+      if (resolved.some((item) => item.action === 'block')) blocking = true;
+      if (resolved.some((item) => item.action === 'blockEnd' || item.action === 'parry')) blocking = false;
       if (!locked && resolved.some((item) => item.action === 'light')) {
+        struckPriests.clear();
         combat.startLight();
         shatterUrns(readTranslation(actor.body), 1);
       }
       if (!locked && heavy) {
+        struckPriests.clear();
+        heavyTier = heavy.tier ?? 1;
         combat.startHeavy((heavy.chargeMs ?? 0) > 0);
         shatterUrns(readTranslation(actor.body), heavy.tier ?? 1);
       }
       if (!locked && resolved.some((item) => item.action === 'parry')) combat.startParry();
       if (!locked && resolved.some((item) => item.action === 'interact')) combat.startGrab();
-      combat.step(dtMs);
+      if (!frozen) combat.step(dtMs);
       const toggle = resolved.some((item) => item.action === 'crouch');
       const interact = resolved.some((item) => item.action === 'interact');
 
@@ -544,7 +795,7 @@ export function createRoute(R, {
         player: position,
         grounded: Boolean(actor.grounded),
         dt: dtMs / 1000,
-        enemies: dummies,
+        enemies: liveAttackers(),
         aspect: camera.aspect || 16 / 9,
       });
       if (stepped.cut) {
@@ -567,7 +818,7 @@ export function createRoute(R, {
       if ((attack) && motor.grounded) {
         const wish = { x: Math.sin(motor.facing), z: Math.cos(motor.facing) };
         const fov = ((pose.fov ?? 50) * Math.PI) / 180;
-        const visible = dummies.map((enemy) => {
+        const visible = liveAttackers().map((enemy) => {
           const projected = projectNdc(pose.position, pose.lookAt, fov, camera.aspect || 16 / 9, enemy);
           const onscreen = !projected.behind
             && Math.abs(projected.ndcX) <= 1
@@ -578,7 +829,15 @@ export function createRoute(R, {
       }
 
       const speedBasis = velocityFromBasis(basis, axes, 1);
+      const dodgeBefore = motor.dodgeMs;
+      const recoverBefore = motor.recoverMs;
       stepHorizontal(motor, speedBasis.x, speedBasis.z, dtMs, MOVEMENT, actions.speedScale() * ventSpeedScale(vent));
+      if (!frozen && knockMs > 0) {
+        const scale = knockMs / KNOCKBACK.decayMs;
+        motor.vx += knockX * scale;
+        motor.vz += knockZ * scale;
+        knockMs = Math.max(0, knockMs - dtMs);
+      }
       const glow = chargeGlow(actions.charge01());
       glaive.material.color.setHex(glow);
       glaive.material.emissive.setHex(glow);
@@ -596,6 +855,14 @@ export function createRoute(R, {
           combat.startAirKick();
           flareMs = 0;
         }
+      }
+
+      if (frozen) {
+        if (!dodge) motor.dodgeMs = dodgeBefore;
+        motor.recoverMs = recoverBefore;
+        motor.vx = 0;
+        motor.vz = 0;
+        motor.vy = 0;
       }
 
       if (motor.vy > 0) actor.controller.disableSnapToGround();
@@ -619,14 +886,28 @@ export function createRoute(R, {
         teleportBody(actor.body, pushed.position);
         tracker.snap(playerTrack);
       }
-      const inGap = landed.z > GAP.minZ && landed.z < GAP.maxZ && Math.abs(landed.x) < 4;
-      if (actor.grounded && !inGap) safe = { ...landed };
-      if (landed.y < GAP.killY) {
-        teleportBody(actor.body, { x: safe.x, y: 1.05, z: Math.min(safe.z, nearLip - 0.6) });
-        motor.vy = 0;
-        tracker.snap(playerTrack);
+      rememberSafe(landed);
+      stepPriests(landed, dtMs, frozen);
+      resolvePlayerHits(landed);
+      resolvePriestHits(landed);
+      if (!vitals.dead()) {
+        for (const item of pickups.collect(landed)) {
+          if (item.kind === 'health') vitals.heal(VITALS.healthOrb);
+          else vitals.gainMp(VITALS.mpOrb);
+        }
+      }
+      fall.note(landed);
+      const b1 = braziers.find((item) => item.id === 'B1');
+      if (!brazierMarked && b1 && actor.grounded && !vitals.dead() && !fall.busy()) {
+        if (Math.hypot(landed.x - b1.x, landed.z - b1.z) < 2.4) {
+          brazierMarked = true;
+          checkpoint.save(capture());
+        }
       }
       if (interact) {
+        const grabbed = priests.find((priest) => priest.alive
+          && Math.hypot(priest.x - landed.x, priest.z - landed.z) < 1.6);
+        if (grabbed) tryGrab(grabbed);
         const brazier = nearestBrazier(landed);
         if (brazier) shopId = brazier.id;
         else if (Math.hypot(landed.x - 7.2, landed.z - 73) < 2.2) {
@@ -656,6 +937,8 @@ export function createRoute(R, {
       cloud.setMotes(actions.charging() ? Math.max(actions.charge01(), 0.15) : 0);
       cloud.step(dtMs);
       orbs.step(dtMs);
+      priestView?.sync(priests);
+      pickupView?.sync(pickups.list(), simMs);
       figure.rotation.y = motor.facing;
       return stepMs;
     },
@@ -674,37 +957,10 @@ export function createRoute(R, {
       return rig.markers;
     },
     captureState() {
-      return {
-        scene: 'route',
-        player: {
-          ...readTranslation(actor.body),
-          unlockedChargeTier: motor.unlockedChargeTier,
-        },
-        facing: motor.facing,
-        crouching: motor.crouching,
-        wedged,
-      };
+      return capture();
     },
     restoreState(state) {
-      const position = state?.player ?? SPAWN;
-      teleportBody(actor.body, position);
-      actor.vy = 0;
-      motor.vx = 0;
-      motor.vz = 0;
-      motor.vy = 0;
-      motor.facing = state?.facing ?? 0;
-      motor.crouching = false;
-      const savedTier = state?.player?.unlockedChargeTier;
-      if (savedTier === 1 || savedTier === 2 || savedTier === 3) motor.unlockedChargeTier = savedTier;
-      wedged = Boolean(state?.wedged);
-      syncGate();
-      applyHeight();
-      tracker.snap(playerTrack);
-      rig.snap(position, true);
-      const zone = CAMERA_ZONES.find((item) => item.id === rig.zoneId);
-      lights.setZone(zone?.light ?? rig.zoneId);
-      latch = null;
-      basis = basisFromLook(rig.aimShot.position, rig.aimShot.lookAt);
+      applySnapshot(state);
     },
     place(position) {
       teleportBody(actor.body, position);
