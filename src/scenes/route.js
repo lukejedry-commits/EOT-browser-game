@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { basisFromLook, updateMoveLatch, velocityFromBasis } from '../camera/basis.js';
 import { aimSnap } from '../camera/aim.js';
-import { fitShot, offscreenEdges, projectNdc } from '../camera/framing.js';
-import { blendShots, railShot, selectZone } from '../camera/zones.js';
+import { projectNdc } from '../camera/framing.js';
+import { createCameraRig } from '../camera/rig.js';
+import { CAMERA_ZONES, triggerZones } from '../camera/zone-data.js';
 import { KEYMAP, createActionResolver, axisFromKeys } from '../config/keymap.js';
 import { createSubtitleState, requestBark, stepHint, stepSubtitles } from '../config/subtitles.js';
 import { chargeGlow, createCombatClock } from '../config/combat.js';
@@ -33,21 +34,16 @@ import {
 import {
   CEILING_Y,
   COLONNADE_GAP,
-  cellShot,
-  corridorShot,
   GAP,
   GATE_PUSH_ZONE,
   GATE_TRAVEL,
-  holdFixedShot,
   IDOL_HEIGHT,
   LORE_POINT,
-  ROUTE_POINTS,
   RUBBLE_VISIBLE_HEIGHT,
   SAPH_HEIGHT,
   SPAWN,
   THRESHOLD_HEIGHT,
   WEDGED_OPENING,
-  ZONES,
   resolveGatePush,
 } from './level-data.js';
 import {
@@ -64,19 +60,16 @@ import { createLights, createTracker, disposeResources } from './track.js';
 const RADIUS = 0.35;
 const IDENTITY = { x: 0, y: 0, z: 0, w: 1 };
 
-function shotFor(zone, player) {
-  if (!zone) return null;
-  if (zone.id === 'cam_cell') return cellShot(player);
-  if (zone.kind === 'rail') return corridorShot(player);
-  const anchor = ROUTE_POINTS.find((point) => point.zone === zone.id);
-  return holdFixedShot(zone, player, anchor);
-}
-
 function quatX(angle) {
   return { x: Math.sin(angle / 2), y: 0, z: 0, w: Math.cos(angle / 2) };
 }
 
-export function createRoute(R, { camDebug = false, unlockedChargeTier = 1, startingOrbs = 0 } = {}) {
+export function createRoute(R, {
+  camDebug = false,
+  unlockedChargeTier = 1,
+  enemyCount = 0,
+  startingOrbs = 0,
+} = {}) {
   const world = createWorld(R);
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(LIGHTING.background);
@@ -253,11 +246,34 @@ export function createRoute(R, { camDebug = false, unlockedChargeTier = 1, start
   visual(1.2, 0.2, 0.8, 0, 0.2, farLip + 0.3, 0xff7a1a);
   visual(0.3, 0.3, 1.4, 0, 0.4, (nearLip + farLip) / 2, 0x6a6258);
 
-  for (const zone of ZONES) sensor(zone.bounds, zone.id);
+  const zones = triggerZones();
+  for (const zone of zones) sensor(zone.bounds, zone.id);
   sensor(GATE_PUSH_ZONE, 'gate_push');
 
+  const dummies = [];
+  const dummyCount = Number.isFinite(enemyCount) && enemyCount > 0
+    ? Math.min(12, Math.floor(enemyCount))
+    : 0;
+  for (let i = 0; i < dummyCount; i += 1) {
+    const angle = (i / dummyCount) * Math.PI * 2;
+    const radius = 2.4 + (i % 3) * 1.1;
+    const x = Math.cos(angle) * radius;
+    const z = 52 + Math.sin(angle) * radius;
+    const mesh = visual(0.6, 1.6, 0.6, x, 0.8, z, 0x3fbf9a);
+    mesh.name = `dummy-${i}`;
+    dummies.push({
+      id: `dummy-${i}`,
+      x,
+      y: 0.8,
+      z,
+      windingUp: i === 0,
+      weight: 1,
+      awake: true,
+    });
+  }
+
   if (camDebug) {
-    for (const zone of ZONES) {
+    for (const zone of zones) {
       const box = zone.bounds;
       const geo = new THREE.BoxGeometry(box.maxX - box.minX, box.maxY - box.minY, box.maxZ - box.minZ);
       const edges = new THREE.EdgesGeometry(geo);
@@ -313,6 +329,8 @@ export function createRoute(R, { camDebug = false, unlockedChargeTier = 1, start
   let hintMoveMs = 0;
   let hintOpacity = 1;
   const debugLines = [];
+  const rig = createCameraRig(CAMERA_ZONES);
+  rig.snap(SPAWN, true);
   let shopId = null;
 
   function nearestBrazier(pos) {
@@ -347,12 +365,8 @@ export function createRoute(R, { camDebug = false, unlockedChargeTier = 1, start
     }
   }
   lights.setZone('cam_cell');
-  let zoneId = 'cam_cell';
   let latch = null;
-  let basis = basisFromLook(ZONES[0].position, ZONES[0].lookAt);
-  let blendFrom = null;
-  let blendMs = 0;
-  let pose = shotFor(ZONES[0], SPAWN);
+  let basis = basisFromLook(rig.aimShot.position, rig.aimShot.lookAt);
   let safe = { ...SPAWN };
   let simMs = 0;
   let flareMs = Infinity;
@@ -399,7 +413,11 @@ export function createRoute(R, { camDebug = false, unlockedChargeTier = 1, start
     world,
     get actionText() { return actionText; },
     chargeLevel() { return actions.charge01(); },
-    get cameraName() { return zoneId; },
+    get cameraName() { return rig.zoneId; },
+    get cameraHoldActive() { return rig.cameraHoldActive; },
+    get puzzleHintsArmed() { return rig.puzzleHintsArmed; },
+    get gateIntroActive() { return rig.gateIntroActive; },
+    get locksMovement() { return false; },
     get unlockedChargeTier() { return motor.unlockedChargeTier; },
     get wedged() { return wedged; },
     get prompt() {
@@ -414,6 +432,7 @@ export function createRoute(R, { camDebug = false, unlockedChargeTier = 1, start
     get subtitleOpacity() { return subtitle.opacity; },
     get hintOpacity() { return hintOpacity; },
     get debugLines() { return debugLines; },
+    attackers() { return dummies; },
     get shopId() { return shopId; },
     orbs() { return wallet.orbs(); },
     shopState() {
@@ -446,7 +465,6 @@ export function createRoute(R, { camDebug = false, unlockedChargeTier = 1, start
       }
       return red;
     },
-    attackers() { return []; },
     step(dtMs, ctx) {
       simMs += dtMs;
       subtitle = stepSubtitles(subtitles, dtMs);
@@ -495,25 +513,22 @@ export function createRoute(R, { camDebug = false, unlockedChargeTier = 1, start
       }
 
       const position = readTranslation(actor.body);
-      const zone = selectZone(ZONES, position, zoneId) ?? ZONES[0];
-      const cut = zone.id !== zoneId && zoneId != null;
-      const previousShot = pose;
-      if (cut) {
-        blendFrom = { position: { ...previousShot.position }, lookAt: { ...previousShot.lookAt }, fov: previousShot.fov };
-        blendMs = 0;
-        zoneId = zone.id;
-        lights.setZone(zone.id);
-      } else {
-        blendMs += dtMs;
+      const stepped = rig.step({
+        player: position,
+        grounded: Boolean(actor.grounded),
+        dt: dtMs / 1000,
+        enemies: dummies,
+        aspect: camera.aspect || 16 / 9,
+      });
+      if (stepped.cut) {
+        const zone = CAMERA_ZONES.find((item) => item.id === rig.zoneId);
+        lights.setZone(zone?.light ?? rig.zoneId);
       }
-      const target = shotFor(zone, position);
-      const shown = blendFrom ? blendShots(blendFrom, target, blendMs) : target;
-      if (!blendFrom || shown.done) blendFrom = null;
-      pose = shown.done || !blendFrom ? target : shown;
+      const pose = rig.shown;
 
       const previousBasis = basis;
-      const nextBasis = basisFromLook(target.position, target.lookAt);
-      const latched = updateMoveLatch(latch, previousBasis, nextBasis, axes, cut);
+      const nextBasis = basisFromLook(rig.aimShot.position, rig.aimShot.lookAt);
+      const latched = updateMoveLatch(latch, previousBasis, nextBasis, axes, stepped.cut);
       latch = latched.latch;
       basis = latched.basis;
 
@@ -524,7 +539,15 @@ export function createRoute(R, { camDebug = false, unlockedChargeTier = 1, start
       applyHeight();
       if ((attack) && motor.grounded) {
         const wish = { x: Math.sin(motor.facing), z: Math.cos(motor.facing) };
-        motor.facing = aimSnap(motor.facing, position, [], wish);
+        const fov = ((pose.fov ?? 50) * Math.PI) / 180;
+        const visible = dummies.map((enemy) => {
+          const projected = projectNdc(pose.position, pose.lookAt, fov, camera.aspect || 16 / 9, enemy);
+          const onscreen = !projected.behind
+            && Math.abs(projected.ndcX) <= 1
+            && Math.abs(projected.ndcY) <= 1;
+          return { ...enemy, onscreen };
+        });
+        motor.facing = aimSnap(motor.facing, position, visible, wish);
       }
 
       const speedBasis = velocityFromBasis(basis, axes, 1);
@@ -612,29 +635,16 @@ export function createRoute(R, { camDebug = false, unlockedChargeTier = 1, start
     present(alpha, frameDtMs, paused) {
       if (paused) return;
       tracker.apply(alpha);
-      const position = figure.position;
-      const zone = ZONES.find((item) => item.id === zoneId);
-      let shot = pose;
-      if (zone && (zone.id === 'cam_arena' || zone.id === 'cam_boss')) {
-        shot = fitShot(shot, [{ ...position, y: position.y + 0.8 }], {
-          aspect: camera.aspect || 16 / 9,
-        });
-      }
+      const shot = rig.shown;
+      if (!shot) return;
       camera.position.set(shot.position.x, shot.position.y, shot.position.z);
       camera.lookAt(shot.lookAt.x, shot.lookAt.y, shot.lookAt.z);
-      camera.fov = shot.fov ?? 48;
+      camera.fov = shot.fov ?? 50;
       camera.updateProjectionMatrix();
       lights.aim(camera.position, figure.position);
     },
     edgeMarkers() {
-      const fov = (camera.fov * Math.PI) / 180;
-      return offscreenEdges(this.attackers(), (subject) => projectNdc(
-        camera.position,
-        pose.lookAt,
-        fov,
-        camera.aspect || 16 / 9,
-        subject,
-      ));
+      return rig.markers;
     },
     captureState() {
       return {
@@ -663,21 +673,23 @@ export function createRoute(R, { camDebug = false, unlockedChargeTier = 1, start
       syncGate();
       applyHeight();
       tracker.snap(playerTrack);
-      zoneId = 'cam_cell';
-      blendFrom = null;
+      rig.snap(position, true);
+      const zone = CAMERA_ZONES.find((item) => item.id === rig.zoneId);
+      lights.setZone(zone?.light ?? rig.zoneId);
       latch = null;
+      basis = basisFromLook(rig.aimShot.position, rig.aimShot.lookAt);
     },
     place(position) {
       teleportBody(actor.body, position);
       actor.vy = 0;
       motor.vy = 0;
+      actor.grounded = true;
       tracker.snap(playerTrack);
-      const zone = selectZone(ZONES, position, null);
-      if (zone) {
-        zoneId = zone.id;
-        pose = shotFor(zone, position);
-        blendFrom = null;
-      }
+      rig.snap(position, true);
+      const zone = CAMERA_ZONES.find((item) => item.id === rig.zoneId);
+      lights.setZone(zone?.light ?? rig.zoneId);
+      latch = null;
+      basis = basisFromLook(rig.aimShot.position, rig.aimShot.lookAt);
     },
     setDimmed: lights.setDimmed,
     dispose() {
