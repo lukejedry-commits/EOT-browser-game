@@ -6,7 +6,8 @@
  * Between the braziers: the crank's first wave, the gate-solved burst, and
  * the main-path urns. Optional urns sit off that path.
  * Priests that respawn at the crank, and priests the boss summons, drop
- * health and MP only.
+ * health and MP only. A normal Drowned Priest kill drops 25 red souls and
+ * also one health orb and one MP orb.
  */
 
 export const ORB_COLORS = {
@@ -88,6 +89,9 @@ export function redOrbsForDrop(kind) {
 export function otherDropsFor(kind) {
   if (kind === 'priest-respawn' || kind === 'priest-summon') {
     return { health: 1, mp: 1, red: 0 };
+  }
+  if (kind === 'priest') {
+    return { health: 1, mp: 1, red: redOrbsForDrop(kind) };
   }
   return { health: 0, mp: 0, red: redOrbsForDrop(kind) };
 }
