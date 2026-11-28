@@ -139,3 +139,14 @@ All windows are in milliseconds and must be checked against elapsed time (or the
 - **Graphics:** attack-weight cues above; red flare for unblockables; fake-defeat camera ease.
 - **Puzzle Architect:** the crank spawn rules above; please confirm the 4 s gate drop works with your solution path.
 - **Narrative:** done. Phase 2 reveal: the sea pours into the Champion's wounds and the spirit behind Dagon raises him (boss PH name Saph). Enemy accent sea-green per Graphics.
+
+## Brazier upgrade screen: GoW1-style Soul pour (Luke request, m1-3 follow-up)
+- Layout: Souls counter at top. Left list in three groups: Glaive (Ember Charge II, Ember Charge III, Light +1 hit), Magic (Ember Wrath 45 MP), Body (Max HP +25). Right panel: selected item, level pips, one-line effect, cost, and a large fill bar.
+- Locked items stay visible but dimmed, with "Requires Ember Charge II". Purchased items show a lit pip and "Owned".
+- Pour: hold F (or press and hold the bar with mouse or touch). Souls drain from the counter into the bar in sync. Fill time = clamp(cost / 170, 1.2, 2.0) s with an ease-in (starts slow, speeds up), so Charge II (250) takes about 1.5 s to match Graphics, and 350 or more takes 2.0 s.
+- Release early: the partial amount stays in that item (saved, persists through death, like orbs). Hold Q on that item to pull a partial pour back out at the same rate. Completed upgrades can't be refunded.
+- Too few Souls: the bar fills to what you have, stops with a dull tick, and the counter pulses. No error popup.
+- Completion: bar flashes full, pip lights, 0.4 s ember burst plus a sting. The upgrade applies right away, and dependents (Charge III) unlock in the same frame.
+- Controls: W/S or arrows select, hold F pour, hold Q withdraw a partial pour, Esc or tap F closes. The game is paused while the menu is open; the brazier area must have no live enemies.
+- Acceptance: with ?orbs=1200, buying Charge II leaves 950; a half-held Charge III shows a partial bar that survives closing, reopening, and dying; Q returns it exactly; Charge III can't be poured before II is owned; a 0-Soul pour does nothing.
+- Owners: Coding implements. Graphics owns bar, pip, and ember-burst visuals. Narrative owns strings (dialogue.md §7).

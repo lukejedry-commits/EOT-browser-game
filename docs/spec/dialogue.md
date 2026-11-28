@@ -49,3 +49,18 @@ Coding: wire these as string IDs from a `dialogue.json`, so wording can change w
 - `story:saph-entrance`: hold until 0.5 s after `saph_intro_02` ends, about 7 s. Saph doesn't attack until the shot releases.
 - `story:saph-death` (new tag): close low two-shot, Saph on his knees and Korrath standing with the Glaive. Hold through all three death lines (about 10 s), then 1.5 s on Korrath looking at the Glaive, then a 0.5 s blend into `story:ending`.
 - `story:ending`: no subtitles; the silent walk is the beat.
+
+## 7. Brazier and orb text (draft, for m1-3)
+Plain in-world wording. Korrath stands at the brazier. He never kneels or prays, and nothing on it is holy or Dagon's.
+- `brazier_prompt`: "F: Feed the Glaive"
+- `brazier_title`: "Watcher's Forge"
+- `brazier_tier2_name`: "Charge II", `brazier_tier2_desc`: "The fire holds longer before it breaks loose." Cost 250.
+- `brazier_tier3_name`: "Charge III", `brazier_tier3_desc`: "The blade takes everything you give it." Cost 350.
+- `brazier_light5_name`: "Fifth Cut", `brazier_light5_desc`: "One more strike before the fire lets you breathe." Cost 300.
+- `brazier_wrath_name`: "Cheaper Wrath", `brazier_wrath_desc`: "Ember Wrath asks less of you." Cost 300.
+- `brazier_hp_name`: "Tempered Flesh", `brazier_hp_desc`: "+25 HP. The fire scars you harder." Cost 400.
+- `brazier_hold`: "Hold F to feed", `brazier_buy`: "Feed (cost) souls", `brazier_short`: "Not enough souls.", `brazier_owned`: "Already burning.", `brazier_leave`: "Step away"
+- `brazier_bought` bark (Korrath, after buying, 40% chance): "...It's hungrier." / none
+- `orb_hud_label`: "Souls"
+- `urn_break` (first urn only, subtitle 1.5 s): Korrath: "Dagon's offerings. Not anymore."
+- GoW-style fill (for Luke's request): holding F streams ember-red soul shards from Korrath into the Glaive. The item's meter fills ember from the hilt to the tip, and the Souls counter ticks down as it fills. Letting go early keeps the souls already given. When the meter is full, the blade flares once with a short hiss, and Korrath's `brazier_bought` bark plays. There's no choir or holy light, because it's the Glaive feeding.

@@ -126,18 +126,42 @@ Convention: "entry" = the door Korrath comes in by. Corner = the far corner diag
 
 | Room | Type | Camera | Must be in frame | Tag |
 |---|---|---|---|---|
-| Cell | fixed | High corner above the cell door side, 4.5 m, pitch 50°, FOV 50 | Korrath, the window/angel light source, the door | `story:angel` (hold this shot for the whole angel line; no cut until 0.6 s after fade-out) |
+| Cell | fixed | High corner above the cell door side, 4.5 m, pitch 50°, FOV 50 | Korrath, the window/angel light source, the door | `story:angel` (hold through the angel line AND Korrath's "...Then I will rise."; release 0.5 s after his line ends, ~8.9 s total per dialogue.md) |
 | Corridor | rail | Rail along the corridor centerline, 3.2 m up, 5 m behind and 1.5 m ahead-lead, pitch 25°, FOV 55 | Korrath plus 6 m ahead, the 0.25 m slab | — |
-| Drowned Colonnade | rail (side) | Side rail parallel to the route on the sea side, 4 m up, 8 m off the path, pitch 20°, FOV 55 | Take-off lip, beam stub, far ember-lit lip all at once; the surf below the gap | — |
+| Drowned Colonnade | rail (side) | Side rail parallel to the route on the sea side, 4 m up, 8 m off the path, pitch 20°, FOV 55 | Take-off lip, beam stub, far ember-lit lip all at once; the surf below the gap; Urn B's glow + shard trickle behind the 1.3 m beam; Urn M1 on the far lip | `puzzle:clues-all` |
 | Colonnade crawlspace (Urn B) | fixed | Low over-shoulder at the beam, 1.6 m, pitch 15° | Korrath crouched, the 1.3 m beam, urn glow | — |
 | Arena | arena | Corner opposite the entry arch, 7–16 m pull-back, pitch 40–55°, FOV 50 (per Mechanics) | Korrath + awake enemies within 12 m; exit arch visible when the arena is clear | — |
 | Arena exit alcove (Brazier 1) | fixed | Inside the exit arch looking in, 3 m, pitch 30° | Brazier lit on approach | — |
-| Tide Gate room | fixed → arena | Entry: high corner diagonally from the gate, 6 m, pitch 45°, FOV 60; slow 3 s push-in from 2 m further back on first entry only | Gate, crank+chain, idol + drag marks to the slot, cracked rubble, Threshold ledge with head and hands (all five clues, plus the surge grate) | `story:idol-reveal` + `puzzle:clues-all` |
+| Tide Gate room | fixed → arena | Entry: high corner diagonally from the gate, 6 m, pitch 45°, FOV 60; slow 3 s push-in from 2 m further back on first entry only; Korrath can move during it; the 90 s hint timer starts when the push-in ends | Gate, crank+chain, idol + drag marks to the slot, cracked rubble, Threshold ledge with head and hands (all five clues, plus the surge grate) | `story:idol-reveal` + `puzzle:clues-all` |
 | Tide Gate (cranking) | arena | Same corner, pull back to fit waves, never lose the crank | Korrath on the crank, idol, gate, enemies | — |
 | Crawl exit corridor | rail | Low rail, 1.8 m, behind | Korrath, Urn M3 ahead | — |
-| Antechamber (Brazier 2) | fixed | Corner beside entry, 3.5 m, pitch 30°, FOV 50 | Brazier, Saph's arena door | — |
-| Boss arena, Phase 1 | arena (boss) | Low wide from the arena edge opposite Saph's entrance, 2.2 m, pitch 10°, FOV 60 | Saph fully (weight 3), Korrath, both cracked pillars | `story:saph-entrance` (Saph enters from the far side, low camera so he reads 4.5 m tall) |
+| Antechamber (Brazier 2) | fixed | Corner beside entry, 3.5 m, pitch 30°, FOV 50 | Brazier, Saph's arena door, Urn C's coral wall 3 m from the brazier with its cracks readable | `puzzle:clues-all` |
+| Boss arena, Phase 1 | arena (boss) | Low wide from the arena edge opposite Saph's entrance, 2.2 m, pitch 10°, FOV 60 | Saph fully (weight 3), Korrath, both cracked pillars | `story:saph-entrance` (Saph enters from the far side, low camera so he reads 4.5 m tall; hold until 0.5 s after his second intro line, ~7 s; Saph can't attack until it releases) |
 | Boss arena, Phase 2 | arena (boss) | Hard cut higher: 7 m, pitch 40° | Same, plus the falling portico area | — |
+| Saph's death | fixed | Close low two-shot, 1.4 m, pitch -5° (looking slightly up), FOV 45, Saph on his knees, Korrath holding the Glaive; key light = Glaive ember + cool rim | Both faces, the Glaive | `story:saph-death` (hold ~10 s through all three lines, then 1.5 s on Korrath looking at the blade, then 1.0 s blend into the ending shot) |
 | Ending portico | rail | High and wide from behind, rising slowly as he walks into the rain | Korrath, broken portico, Glaive ember last warm point | `story:ending` |
 
 Owners: Coding converts these into zone coordinates and builds them; Narrative checks the four `story:` tags against dialogue timing; Puzzle verifies `puzzle:clues-all`; I review screenshots of every shot once live.
+
+## Brazier upgrade screen, GoW1-style (Nov 28, Luke's request)
+Goal: Luke wants the shop structured like the GoW1 upgrade screen, with a visible fill as Souls are poured in.
+
+**Layout (HTML/CSS overlay over a dimmed, blurred-on-High game frame; game paused):**
+- Left column: upgrade list as icon rows. Ember Glaive (Charge II, Charge III, 5th light hit), Ember Wrath (cost down), Vitality (+25 HP). Locked rows (Charge III before II) show greyed with a small chain icon.
+- Right panel: the selected item's large icon, name, Narrative's description string (dialogue.md §7), and a tall vertical fill vessel, a cracked clay/bronze tube matching the urn art. Level pips beside it (I, II, III for Charge).
+- Bottom: Souls counter (the existing HUD counter, enlarged), cost, and input hints: "Hold F: pour Souls", "Esc / P: leave".
+
+**The pour (the core visual):**
+- Holding F streams Souls from the counter to the vessel: a line of 12–20 ember-red to orange shards (#e0301a → #ff7a1a, same as the orb pickup) arcing along a curve. CSS/canvas2D sprites, no three.js draw calls.
+- The counter ticks down and the vessel fills bottom-up in step. Rate: per Mechanics, fill time = clamp(cost / 170, 1.2, 2.0) s, easing in. Partial pours persist; hold Q withdraws an unfinished pour (stream runs in reverse, blade drains tip-to-hilt). A soft pitch-rising tick per ~10 Souls (audio owner: Coding to wire).
+- Liquid in the vessel: deep red at the bottom shading to bright orange at the meniscus, a slow 1 Hz shimmer on top.
+- On full: the vessel flashes deep orange-red (#ff5a1a → #c81e0a, never white or gold), the pip lights, a 0.3 s burst of embers off the vessel, the brazier in the background flares (its existing 0.5 s feed flare at 2.0 / #c81e0a), and the Glaive icon pulses once. Text: Narrative's purchase line.
+- Not enough Souls: the pour still runs until the counter hits 0, then the vessel shudders (2 px, 0.2 s) and the not-enough string shows.
+- Already bought: vessel shown full and dimmed, already-bought string.
+
+**Open question for Mechanics (owner):** does releasing F early keep the partly poured Souls in the vessel (GoW1 behavior), or refund them? My visual works either way; partial = vessel stays at its level next visit.
+
+**Budget:** zero extra three.js draw calls (DOM/canvas2D overlay). On Low, drop the background blur and use 8 stream shards.
+Owner of next step: Mechanics answers the partial-pour question; Narrative confirms strings fit; Coding builds the overlay after the camera build, or folded into the "Souls" label follow-up if small; I review screenshots.
+
+**Revision (Nov 28, 3:26 PM), adopting Narrative's "the weapon drinks" framing (dialogue.md §7):** the clay vessel is replaced. For Glaive upgrades (Charge II/III, Fifth Cut, Cheaper Wrath) the fill gauge is a large side-on Glaive silhouette in the right panel: the stream of shards flows from the Souls counter into the hilt, and ember fills the blade from the hilt to the tip (same red-to-orange gradient, the meniscus is a bright orange line moving up the blade). Full = the blade flares once deep orange-red (#ff5a1a → #c81e0a) with the ember burst; never white or gold. Tempered Flesh (+25 HP) fills an outline of Korrath's chest and shackled wrist instead, in the same colors, since it isn't the weapon. Everything else above stands.
