@@ -2,27 +2,38 @@
 
 export const CAMERA_BLEND_MS = 500;
 
-export function zoneContains(zone, point) {
-  const box = zone.bounds;
-  return point.x >= box.minX && point.x <= box.maxX
-    && point.y >= box.minY && point.y <= box.maxY
-    && point.z >= box.minZ && point.z <= box.maxZ;
+/** Exit edge sits this far outside the entry edge, so a boundary cannot flip-flop. */
+export const ZONE_EXIT_MARGIN = 1;
+
+export function zoneContains(zone, point, margin = 0) {
+  const box = zone?.bounds;
+  if (!box || !point) return false;
+  return point.x >= box.minX - margin && point.x <= box.maxX + margin
+    && point.y >= box.minY - margin && point.y <= box.maxY + margin
+    && point.z >= box.minZ - margin && point.z <= box.maxZ + margin;
+}
+
+function selectable(zone) {
+  return zone && zone.trigger !== false && zone.bounds;
 }
 
 /**
- * Stay in the current zone while it still contains the point, unless a
- * higher-priority zone also contains it. Empty space keeps the last zone.
+ * Stay in the current zone until the point is `exitMargin` meters past its
+ * entry edge, unless a higher-priority zone contains the point. Empty space
+ * keeps the last zone. Stubs (`trigger: false`) are never selected.
  */
-export function selectZone(zones, point, currentId) {
-  const hits = zones.filter((zone) => zoneContains(zone, point));
-  if (hits.length === 0) {
-    return zones.find((zone) => zone.id === currentId) ?? null;
-  }
+export function selectZone(zones, point, currentId, exitMargin = ZONE_EXIT_MARGIN) {
+  const list = zones.filter(selectable);
+  const hits = list.filter((zone) => zoneContains(zone, point, 0));
   hits.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
-  const current = hits.find((zone) => zone.id === currentId);
-  const best = hits[0];
-  if (current && (best.priority ?? 0) <= (current.priority ?? 0)) return current;
-  return best;
+  const current = list.find((zone) => zone.id === currentId) ?? null;
+  if (current) {
+    const best = hits[0];
+    const higher = best && (best.priority ?? 0) > (current.priority ?? 0);
+    if (!higher && zoneContains(current, point, exitMargin)) return current;
+  }
+  if (hits.length === 0) return current;
+  return hits[0];
 }
 
 export function smoothstep(t) {

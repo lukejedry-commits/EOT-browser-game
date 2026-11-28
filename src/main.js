@@ -19,6 +19,8 @@ const perfEnabled = params.get('perf') === '1';
 const stressEnabled = params.get('stress') === '1';
 const camDebug = params.get('cam') === 'debug';
 const inputDebug = params.get('input') === '1';
+const enemyQuery = Number(params.get('enemies'));
+const enemyCount = Number.isFinite(enemyQuery) && enemyQuery > 0 ? enemyQuery : 0;
 const tierQuery = Number(params.get('tiers'));
 const unlockedChargeTier = tierQuery === 2 || tierQuery === 3 ? tierQuery : 1;
 
@@ -101,6 +103,7 @@ const loop = createLoop({
     }
     const action = document.querySelector('#action-readout');
     if (action) action.textContent = sceneApi.actionText || '';
+    paintEdges(sceneApi.edgeMarkers?.() ?? []);
     if (inputDebug) paintInput(lastEvents);
     lastEvents = [];
   },
@@ -159,7 +162,9 @@ async function play() {
     const R = await loadRapier();
     ensureRenderer();
     sceneApi?.dispose();
-    sceneApi = stressEnabled ? createStressScene(R) : createRoute(R, { camDebug, unlockedChargeTier });
+    sceneApi = stressEnabled
+      ? createStressScene(R)
+      : createRoute(R, { camDebug, unlockedChargeTier, enemyCount });
     applySize();
     checkpoint.save(sceneApi.captureState());
     setMode('play');
@@ -249,12 +254,35 @@ function paintInput(events) {
   node.textContent = `tiers ${unlockedChargeTier}  charge ${charge.toFixed(2)}\n${vents}${inputLog.join('\n')}`;
 }
 
+function paintEdges(markers) {
+  const existing = document.querySelector('#edge-arrows');
+  if (!markers.length) {
+    existing?.replaceChildren();
+    return;
+  }
+  const layer = existing ?? document.createElement('div');
+  if (!existing) {
+    layer.id = 'edge-arrows';
+    document.querySelector('#app').append(layer);
+  }
+  layer.replaceChildren(...markers.map((marker) => {
+    const node = document.createElement('i');
+    node.className = marker.windingUp ? 'edge-arrow windup' : 'edge-arrow';
+    node.style.left = `${marker.x * 100}%`;
+    node.style.top = `${marker.y * 100}%`;
+    node.style.color = marker.color || '#3fbf9a';
+    return node;
+  }));
+}
+
 window.__EOT__ = {
   buildId: BUILD_ID,
   mode: () => mode,
   pose: () => sceneApi?.captureState() ?? null,
   place: (position) => sceneApi?.place?.(position),
   cameraName: () => sceneApi?.cameraName ?? '',
+  cameraHoldActive: () => Boolean(sceneApi?.cameraHoldActive),
+  puzzleHintsArmed: () => Boolean(sceneApi?.puzzleHintsArmed),
   perfReport: () => perf?.report() ?? null,
 };
 

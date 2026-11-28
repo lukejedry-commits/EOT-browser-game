@@ -17,7 +17,8 @@ export function yawToward(from, to) {
 /**
  * Snap `facing` at most 45° toward the nearest enemy within 4 m of the aim
  * direction. Aim direction is the stick, or `facing` when there is no input.
- * Enemies outside that cone are ignored.
+ * Enemies outside that cone are ignored. An enemy with `onscreen: false`
+ * is ignored too; callers that have no camera omit the flag.
  */
 export function aimSnap(facing, origin, enemies, aimDir) {
   const aimYaw = aimDir && Math.hypot(aimDir.x ?? 0, aimDir.z ?? 0) > 1e-4
@@ -26,6 +27,7 @@ export function aimSnap(facing, origin, enemies, aimDir) {
   let bestYaw = null;
   let bestDist = AIM_MAX_DISTANCE;
   for (const enemy of enemies) {
+    if (enemy.onscreen === false) continue;
     const dx = enemy.x - origin.x;
     const dz = enemy.z - origin.z;
     const dist = Math.hypot(dx, dz);
