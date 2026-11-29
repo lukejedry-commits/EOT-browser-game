@@ -210,7 +210,7 @@ describe('arena wiring', () => {
       if (obj.isInstancedMesh) instanced += 1;
       if (obj.isMesh || obj.isPoints || obj.isLineSegments) draws += 1;
     });
-    expect(instanced).toBe(6);
+    expect(instanced).toBe(7);
     expect(draws).toBeLessThanOrEqual(70);
     route.dispose();
   }, 20000);

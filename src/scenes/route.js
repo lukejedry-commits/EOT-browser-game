@@ -6,6 +6,7 @@ import { createCameraRig } from '../camera/rig.js';
 import { CAMERA_ZONES, triggerZones } from '../camera/zone-data.js';
 import { KEYMAP, createActionResolver, axisFromKeys } from '../config/keymap.js';
 import { actionReadout } from '../ui/hud.js';
+import { createHintDirector } from '../config/hints.js';
 import { createSubtitleState, hushBark, requestBark, stepHint, stepSubtitles } from '../config/subtitles.js';
 import { FRAMES, chargeGlow, createCombatClock, rollHasIFrame } from '../config/combat.js';
 import { ANIM } from '../config/anim.js';
@@ -51,6 +52,7 @@ import {
 import {
   ARENA_BLOCKS,
   ARENA_EXIT,
+  BOUNDARY_DRESSING,
   BREAKABLES,
   CEILING_Y,
   COLONNADE_GAP,
@@ -60,6 +62,7 @@ import {
   GATE_PUSH_ZONE,
   GATE_SLOT,
   GATE_TRAVEL,
+  HINT_ZONES,
   IDOL_HEIGHT,
   LORE_POINT,
   RUBBLE_VISIBLE_HEIGHT,
@@ -67,6 +70,7 @@ import {
   SPAWN,
   THRESHOLD_HEIGHT,
   WEDGED_OPENING,
+  containsZone,
   resolveGatePush,
 } from './level-data.js';
 import { DOOR_HOLD_S } from '../camera/holds.js';
@@ -94,6 +98,7 @@ import { createFallState, gapRespawn } from '../player/fall.js';
 import { createLoot } from '../combat/loot.js';
 import { judgePriestStrike, playerStrikeHits } from '../combat/exchange.js';
 import {
+  PRIEST_BODY,
   hurtPriest,
   priestAttackers,
   separatePriests,
@@ -121,6 +126,7 @@ export function createRoute(R, {
   godMode = false,
   priestCount = 3,
   keymap = KEYMAP,
+  hints: hintsEnabled = true,
 } = {}) {
   const world = createWorld(R);
   const scene = new THREE.Scene();
@@ -243,7 +249,8 @@ export function createRoute(R, {
     gateBody.setTranslation({ x: 0, y: minY + height / 2, z: 81.2 }, true);
     gateCollider = world.createCollider(R.ColliderDesc.cuboid(2.1, height / 2, 0.4), gateBody);
     gateBottom = minY;
-    gateMesh.position.y = minY + GATE_TRAVEL / 2;
+    gateMesh.scale.y = height / GATE_TRAVEL;
+    gateMesh.position.y = minY + height / 2;
   }
   function syncGate() {
     const bottom = wedged ? WEDGED_OPENING : gateState.height;
@@ -350,6 +357,35 @@ export function createRoute(R, {
   visual(1.2, 0.2, 0.8, 0, 0.2, farLip + 0.3, 0xff7a1a);
   visual(0.3, 0.3, 1.4, 0, 0.4, (nearLip + farLip) / 2, 0x6a6258);
 
+  // One instanced draw for every collider and kill edge that had no mesh.
+  {
+    const dressGeo = new THREE.BoxGeometry(1, 1, 1);
+    const dressMat = new THREE.MeshLambertMaterial({ color: 0x5c5348, flatShading: true });
+    const dress = new THREE.InstancedMesh(dressGeo, dressMat, BOUNDARY_DRESSING.length);
+    dress.frustumCulled = false;
+    dress.name = 'boundary-dressing';
+    const dummy = new THREE.Object3D();
+    BOUNDARY_DRESSING.forEach((piece, index) => {
+      dummy.position.set(piece.x, piece.y, piece.z);
+      dummy.scale.set(piece.w, piece.h, piece.d);
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      dress.setMatrixAt(index, dummy.matrix);
+      if (piece.solid) {
+        createFixedCuboid(
+          R,
+          world,
+          { x: piece.x, y: piece.y, z: piece.z },
+          { x: piece.w / 2, y: piece.h / 2, z: piece.d / 2 },
+        );
+      }
+    });
+    dress.instanceMatrix.needsUpdate = true;
+    scene.add(dress);
+    geometries.add(dressGeo);
+    materials.add(dressMat);
+  }
+
   const zones = triggerZones();
   for (const zone of zones) sensor(zone.bounds, zone.id);
   sensor(GATE_PUSH_ZONE, 'gate_push');
@@ -377,6 +413,112 @@ export function createRoute(R, {
   }
 
   const priests = spawnPriests(priestCount);
+  const priestActors = new Map();
+  const priestLook = new R.Ball(0.32);
+  const priestBodyShape = new R.Capsule(PRIEST_BODY.halfHeight, PRIEST_BODY.radius);
+  const STATIC_FILTER = 6 | 8;
+  for (const priest of priests) {
+    priestActors.set(priest.id, createCharacter(R, world, {
+      x: priest.x,
+      y: priest.y,
+      z: priest.z,
+    }, {
+      radius: PRIEST_BODY.radius,
+      halfHeight: PRIEST_BODY.halfHeight,
+    }));
+  }
+  function castClearance(origin, dir, dist) {
+    const hit = world.castShape(
+      { x: origin.x, y: origin.y, z: origin.z },
+      IDENTITY,
+      dir,
+      priestLook,
+      0.02,
+      Math.max(0.05, dist),
+      true,
+      STATIC_FILTER,
+    );
+    if (!hit) return null;
+    if (Number.isFinite(hit.time_of_impact)) return hit.time_of_impact;
+    if (Number.isFinite(hit.toi)) return hit.toi;
+    return null;
+  }
+  function slidePriest(priest, prev, dx, dz) {
+    const actor = priestActors.get(priest.id);
+    if (!actor) return { x: prev.x + dx, y: prev.y, z: prev.z + dz };
+    actor.body.setTranslation({ x: prev.x, y: prev.y, z: prev.z }, true);
+    let mx = dx;
+    let mz = dz;
+    const dist = Math.hypot(dx, dz);
+    if (dist > 0.03) {
+      const dir = { x: dx / dist, y: 0, z: dz / dist };
+      const toi = castClearance(prev, dir, dist + 0.55);
+      if (toi != null && toi < dist + 0.28) {
+        const left = { x: -dir.z, z: dir.x };
+        const right = { x: dir.z, z: -dir.x };
+        const leftToi = castClearance(prev, left, 1.6);
+        const rightToi = castClearance(prev, right, 1.6);
+        const leftClear = leftToi == null ? 1.6 : leftToi;
+        const rightClear = rightToi == null ? 1.6 : rightToi;
+        const side = leftClear >= rightClear ? left : right;
+        const blend = 0.82;
+        const sx = dir.x * (1 - blend) + side.x * blend;
+        const sz = dir.z * (1 - blend) + side.z * blend;
+        const sl = Math.hypot(sx, sz) || 1;
+        mx = (sx / sl) * dist;
+        mz = (sz / sl) * dist;
+      }
+    }
+    actor.controller.computeColliderMovement(
+      actor.collider,
+      { x: mx, y: -0.12, z: mz },
+      STATIC_FILTER,
+    );
+    const movement = actor.controller.computedMovement();
+    let next = {
+      x: prev.x + movement.x,
+      y: prev.y + movement.y,
+      z: prev.z + movement.z,
+    };
+    const hitsSolid = (point) => {
+      let solid = false;
+      world.intersectionsWithShape(
+        point,
+        IDENTITY,
+        priestBodyShape,
+        () => {
+          solid = true;
+          return false;
+        },
+        STATIC_FILTER,
+        undefined,
+        undefined,
+        undefined,
+        (collider) => (collider.parent()?.translation()?.y ?? 0) >= 0.15,
+      );
+      return solid;
+    };
+    for (let n = 0; n < 3 && hitsSolid(next); n += 1) {
+      let best = null;
+      let bestD = Infinity;
+      for (let a = 0; a < 8; a += 1) {
+        const ang = (a / 8) * Math.PI * 2;
+        for (const dist of [0.1, 0.22, 0.38, 0.55]) {
+          const sample = { x: next.x + Math.cos(ang) * dist, y: next.y, z: next.z + Math.sin(ang) * dist };
+          if (hitsSolid(sample)) continue;
+          if (dist < bestD) {
+            bestD = dist;
+            best = sample;
+          }
+        }
+      }
+      if (!best) break;
+      next = best;
+    }
+    actor.body.setTranslation(next, true);
+    actor.body.setNextKinematicTranslation?.(next);
+    return next;
+  }
   const priestView = priestCount > 0 ? createPriestView(scene, Math.max(priestCount, 1)) : null;
   const loot = createLoot(R, world, { gateZone: GATE_PUSH_ZONE, gateSafe: GATE_PUSH_SAFE });
   const pickupView = priestCount > 0 ? createPickupView(scene) : null;
@@ -467,6 +609,12 @@ export function createRoute(R, {
   let subtitle = { id: null, opacity: 0, light: 0 };
   let hintMoveMs = 0;
   let hintOpacity = 1;
+  const hintDirector = createHintDirector({ enabled: hintsEnabled !== false });
+  let hintView = { text: '', opacity: 0 };
+  let hintAggroIds = [];
+  let hintDamaged = false;
+  let hintVented = false;
+  let gateFromZ = null;
   const debugLines = [];
   const rig = createCameraRig(CAMERA_ZONES);
   rig.snap(SPAWN, true);
@@ -629,6 +777,7 @@ export function createRoute(R, {
       return;
     }
     if (result.event === 'gap') {
+      if (result.damage > 0) hintDamaged = true;
       const outcome = vitals.apply(result.damage, { source: 'fall' });
       if (outcome.died) {
         restartAtCheckpoint();
@@ -652,9 +801,15 @@ export function createRoute(R, {
     }
   }
 
+  function engaged(state) {
+    return state === 'approach' || state === 'windup' || state === 'swing';
+  }
+
   function stepPriests(position, dtMs, frozen) {
     const player = { x: position.x, z: position.z };
+    const before = new Map();
     for (const priest of priests) {
+      before.set(priest.id, { x: priest.x, y: priest.y, z: priest.z, state: priest.state });
       if (frozen && priest.id === hitStopId) continue;
       const events = stepPriest(priest, dtMs, player);
       for (const event of events) {
@@ -662,6 +817,42 @@ export function createRoute(R, {
       }
     }
     separatePriests(priests);
+    for (const priest of priests) {
+      const prev = before.get(priest.id);
+      if (!prev) continue;
+      if (frozen && priest.id === hitStopId) {
+        priest.x = prev.x;
+        priest.y = prev.y;
+        priest.z = prev.z;
+      } else {
+        const next = slidePriest(priest, prev, priest.x - prev.x, priest.z - prev.z);
+        priest.x = next.x;
+        priest.y = next.y;
+        priest.z = next.z;
+      }
+      if (priest.alive && engaged(priest.state) && !engaged(prev.state)) {
+        hintAggroIds.push(priest.id);
+      }
+    }
+  }
+
+  function publishHints(position, dtMs) {
+    hintView = hintDirector.step(dtMs, {
+      aggroIds: hintAggroIds,
+      damaged: hintDamaged,
+      vented: hintVented,
+      zone: HINT_ZONES.find((zone) => containsZone(zone, position)) ?? null,
+      chargeTier: motor.unlockedChargeTier,
+      blocked: shopId != null
+        || subtitles.qte === true
+        || rig.angelHoldActive
+        || rig.cameraHoldActive
+        || rig.gateIntroActive
+        || Boolean(subtitle.id && subtitle.opacity > 0.02),
+    });
+    hintAggroIds = [];
+    hintDamaged = false;
+    hintVented = false;
   }
 
   function strikeOrigin(position) {
@@ -741,6 +932,7 @@ export function createRoute(R, {
         continue;
       }
       if (verdict !== 'hit') continue;
+      hintDamaged = true;
       const outcome = vitals.apply(PRIEST.swingDamage, { source: 'hit' });
       crankLatch = true;
       sparks.play({
@@ -835,6 +1027,7 @@ export function createRoute(R, {
     },
     get subtitleOpacity() { return subtitle.opacity; },
     get hintOpacity() { return hintOpacity; },
+    get contextHint() { return hintView; },
     get debugLines() { return debugLines; },
     attackers() { return liveAttackers(); },
     hudState() {
@@ -915,7 +1108,9 @@ export function createRoute(R, {
         const result = fall.step(dtMs, vitals.hp(), godMode);
         if (result.event) finishFall(result);
         if (fall.busy()) {
-          stepLoot(readTranslation(actor.body), dtMs, false);
+          const fallen = readTranslation(actor.body);
+          stepLoot(fallen, dtMs, false);
+          publishHints(fallen, dtMs);
           return 0;
         }
       }
@@ -931,14 +1126,13 @@ export function createRoute(R, {
       const resolved = actions.push(ctx.events ?? [], simMs);
       const ventEvent = resolved.find((item) => item.type === 'emberVent');
       if (ventEvent && startVent(vent, ventEvent.tier)) {
+        hintVented = true;
         debugLines.push(`emberVent tier=${ventEvent.tier} duration=${ventEvent.duration}`);
         if (debugLines.length > 6) debugLines.shift();
         if (ventEvent.tier >= 2) requestBark(subtitles, 'bark_ember_vent');
         cloud.playVent(readTranslation(actor.body));
       }
       const locked = ventBlocksCombat(vent);
-      const label = actionReadout(resolved);
-      if (label) actionText = label;
       const jumpEdge = resolved.some((item) => item.action === 'jump');
       const dodge = resolved.some((item) => item.action === 'dodge') && ventAllowsRoll(vent);
       const heavy = resolved.find((item) => item.action === 'heavy');
@@ -967,6 +1161,8 @@ export function createRoute(R, {
       }
       if (!locked && resolved.some((item) => item.action === 'parry')) combat.startParry();
       if (!locked && resolved.some((item) => item.action === 'interact')) combat.startGrab();
+      const label = actionReadout(resolved, { moveId: combat.moveId() });
+      if (label) actionText = label;
       if (!frozen) combat.step(dtMs);
       if (swingArmed && combat.phase() === 'active') {
         swingArmed = false;
@@ -1027,7 +1223,9 @@ export function createRoute(R, {
         motor.facing = aimSnap(motor.facing, position, visible, wish);
       }
 
-      const speedBasis = velocityFromBasis(basis, axes, 1);
+      const speedBasis = ctx.wish
+        ? { x: ctx.wish.x, z: ctx.wish.z }
+        : velocityFromBasis(basis, axes, 1);
       const dodgeBefore = motor.dodgeMs;
       const recoverBefore = motor.recoverMs;
       stepHorizontal(motor, speedBasis.x, speedBasis.z, dtMs, MOVEMENT, actions.speedScale() * ventSpeedScale(vent));
@@ -1080,10 +1278,23 @@ export function createRoute(R, {
       tracker.snapshot();
 
       const landed = readTranslation(actor.body);
-      const pushed = resolveGatePush({ wedged, position: landed });
+      const pushed = resolveGatePush({
+        wedged,
+        position: landed,
+        bottom: wedged ? WEDGED_OPENING : gateState.height,
+        headY: landed.y + actor.halfHeight + actor.radius,
+        standHeight: MOVEMENT.standHeight,
+        radius: actor.radius,
+        fromZ: gateFromZ ?? landed.z,
+      });
       if (pushed.shoved) {
         teleportBody(actor.body, pushed.position);
         tracker.snap(playerTrack);
+        landed.x = pushed.position.x;
+        landed.y = pushed.position.y;
+        landed.z = pushed.position.z;
+      } else {
+        gateFromZ = landed.z;
       }
       rememberSafe(landed);
       stepPriests(landed, dtMs, frozen);
@@ -1275,6 +1486,7 @@ export function createRoute(R, {
       figure.rotation.y = motor.facing;
       sparks.step(dtMs);
       gateFx.step(dtMs);
+      publishHints(landed, dtMs);
       return stepMs;
     },
     present(alpha, frameDtMs, paused) {
@@ -1327,7 +1539,50 @@ export function createRoute(R, {
       priest.kx = 0;
       priest.kz = 0;
       priest.knockMs = 0;
+      const actor = priestActors.get(priest.id);
+      actor?.body.setTranslation({ x: priest.x, y: priest.y, z: priest.z }, true);
       return true;
+    },
+    debugPriests() {
+      return priests.map((priest) => ({
+        id: priest.id,
+        x: priest.x,
+        y: priest.y,
+        z: priest.z,
+        hp: priest.hp,
+        alive: priest.alive,
+        state: priest.state,
+        dropped: priest.dropped,
+      }));
+    },
+    debugKillPriest(index) {
+      const priest = priests[index];
+      if (!priest?.alive) return false;
+      return hurtPriest(priest, priest.hp).killed;
+    },
+    debugResetPriest(index, position) {
+      const priest = priests[index];
+      if (!priest || !position) return false;
+      priest.x = position.x;
+      priest.y = position.y ?? 0.9;
+      priest.z = position.z;
+      priest.hp = priest.maxHp;
+      priest.alive = true;
+      priest.state = 'idle';
+      priest.phase = 'idle';
+      priest.timer = 0;
+      priest.dropped = false;
+      priest.lootSent = false;
+      priest.windingUp = false;
+      priest.knockMs = 0;
+      priest.kx = 0;
+      priest.kz = 0;
+      const actor = priestActors.get(priest.id);
+      actor?.body.setTranslation({ x: priest.x, y: priest.y, z: priest.z }, true);
+      return true;
+    },
+    debugHint() {
+      return { ...hintView };
     },
     debugUrns() {
       return urns.map((urn) => ({
@@ -1339,11 +1594,12 @@ export function createRoute(R, {
         z: urn.z,
       }));
     },
-    place(position) {
+    place(position, facing) {
       teleportBody(actor.body, position);
       actor.vy = 0;
       motor.vy = 0;
       actor.grounded = true;
+      if (facing != null) motor.facing = facing;
       tracker.snap(playerTrack);
       rig.snap(position, true);
       const zone = CAMERA_ZONES.find((item) => item.id === rig.zoneId);

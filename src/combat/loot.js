@@ -337,7 +337,11 @@ export function createLoot(R, world, { gateZone, gateSafe } = {}) {
           }
           item.age += sub;
           const planar = player ? hypot2(item.x - player.x, item.z - player.z) : Infinity;
-          if (item.kind === 'soul' && alive && item.phase !== 'magnet' && planar <= LOOT.magnetRange) {
+          const originPlanar = player ? hypot2(item.origin.x - player.x, item.origin.z - player.z) : Infinity;
+          // The whole configured value rides on this one pickup. If Korrath is
+          // near the corpse, fly it in even when the rest pose was pushed aside.
+          if (item.kind === 'soul' && alive && item.phase !== 'magnet'
+            && (planar <= LOOT.magnetRange || originPlanar <= LOOT.magnetRange)) {
             item.phase = 'magnet';
             item.from = { x: item.x, y: item.y, z: item.z };
             item.vx = 0;
