@@ -56,14 +56,19 @@ describe('red orb sources', () => {
 describe('urns and checkpoints', () => {
   it('keeps orbs and broken urns when the checkpoint reloads', async () => {
     const R = await loadRapier();
-    const route = createRoute(R, { startingOrbs: 80 });
+    const route = createRoute(R, { startingOrbs: 80, priestCount: 0 });
     const saved = route.captureState();
-    route.place({ x: 1.2, y: 1.05, z: 36.7 });
-    route.step(16, {
+    const quiet = {
       input: { isDown: () => false },
       settings: { quality: 'high', inputDevice: 'keyboard' },
+      events: [],
+    };
+    route.place({ x: 1.2, y: 1.05, z: 36.7 });
+    route.step(16, {
+      ...quiet,
       events: [{ kind: 'mouse', button: 0, pressed: true, time: 16, shift: false, alt: false }],
     });
+    for (let i = 0; i < 45; i += 1) route.step(16, quiet);
     expect(route.orbs()).toBe(80 + 60);
     route.restoreState(saved);
     expect(route.orbs()).toBe(80 + 60);

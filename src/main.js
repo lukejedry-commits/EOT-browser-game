@@ -321,6 +321,9 @@ window.__EOT__ = {
   puzzleHintsArmed: () => Boolean(sceneApi?.puzzleHintsArmed),
   perfReport: () => perf?.report() ?? null,
   fight: () => sceneApi?.debugFight?.() ?? null,
+  loot: () => sceneApi?.debugLoot?.() ?? [],
+  souls: () => sceneApi?.orbs?.() ?? 0,
+  movePriest: (index, position) => sceneApi?.debugMovePriest?.(index, position) ?? false,
 };
 
 fetch(`${import.meta.env.BASE_URL}data/credits.json`)

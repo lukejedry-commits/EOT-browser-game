@@ -62,6 +62,7 @@ export function createOrbPool() {
   const points = new THREE.Points(geometry, material);
   points.frustumCulled = false;
   const live = new Array(count).fill(null);
+  let followers = [];
 
   function colorFor(kind) {
     const hex = ORB_COLORS[kind] ?? ORB_COLORS.soul;
@@ -71,11 +72,16 @@ export function createOrbPool() {
   return {
     points,
     spriteCount: count,
+    /** Persistent soul pickups. Drawn from the end of the pool so bursts keep the front. */
+    follow(items) {
+      followers = items ?? [];
+    },
     burst(origin, kind, amount = 6) {
       const shape = kind === 'health' ? 1 : kind === 'mp' ? 2 : 0;
       const rgb = colorFor(kind === 'health' || kind === 'mp' ? kind : 'soul');
+      const limit = count - Math.min(followers.length, count);
       let left = amount;
-      for (let i = 0; i < count && left > 0; i += 1) {
+      for (let i = 0; i < limit && left > 0; i += 1) {
         if (live[i]) continue;
         const ang = (i / count) * Math.PI * 2;
         live[i] = {
@@ -97,8 +103,21 @@ export function createOrbPool() {
     step(dtMs) {
       const dt = dtMs / 1000;
       const attr = geometry.attributes.position;
-      let any = false;
-      for (let i = 0; i < count; i += 1) {
+      const reserved = Math.min(followers.length, count);
+      const rgb = colorFor('soul');
+      let any = reserved > 0;
+      for (let i = 0; i < reserved; i += 1) {
+        const slot = count - reserved + i;
+        const mote = followers[i];
+        live[slot] = null;
+        attr.setXYZ(slot, mote.x, mote.y, mote.z);
+        ages[slot] = 0;
+        shapes[slot] = 0;
+        colors[slot * 3] = rgb[0];
+        colors[slot * 3 + 1] = rgb[1];
+        colors[slot * 3 + 2] = rgb[2];
+      }
+      for (let i = 0; i < count - reserved; i += 1) {
         const mote = live[i];
         if (!mote) {
           ages[i] = 2;
@@ -117,6 +136,8 @@ export function createOrbPool() {
       points.visible = any;
       attr.needsUpdate = true;
       geometry.attributes.age.needsUpdate = true;
+      geometry.attributes.color.needsUpdate = true;
+      geometry.attributes.shape.needsUpdate = true;
     },
   };
 }
