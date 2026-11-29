@@ -1,5 +1,7 @@
 /** Graybox measures. Colliders are authored here, separate from the meshes. */
 
+import { CORAL_WALL } from '../config/economy.js';
+
 export const CEILING_Y = 6;
 export const RUBBLE_VISIBLE_HEIGHT = 2.2;
 export const GATE_TRAVEL = 3.5;
@@ -55,6 +57,20 @@ export function canCrawlOpening(capsuleHeight, wedged = true) {
   const opening = wedgedOpening(wedged);
   return opening >= 1.3 && capsuleHeight <= opening;
 }
+
+/**
+ * Heavy breakables. Rubble clears at any charge tier. The coral wall in
+ * front of Urn C stays until the configured tier (Charge III).
+ */
+export const BREAKABLES = [
+  { id: 'rubble', x: -5, z: 76, minTier: 1, reach: 2.8 },
+  { id: 'coral', x: CORAL_WALL.x, z: CORAL_WALL.z, minTier: 3, reach: 2.8 },
+];
+
+export const CRANK_AT = { x: 7.2, z: 73, reach: 2.2 };
+export const GATE_SLOT = { x: 0, z: 80.2, reach: 2.2 };
+/** East arena exit. Off the gate-camera rays. */
+export const ARENA_EXIT = { x: 14, z: 53.2, reach: 2.2, gapZ: 1, gapX: 0.45 };
 
 export const SPAWN = { x: 0, y: 1.05, z: 7.4 };
 

@@ -2,7 +2,7 @@
 
 God of War (2005)-style third-person browser slice. This repo is at milestone **M1**: a graybox of the slice route, Korrath's controller, and fixed camera zones. Combat damage is still a stub.
 
-`BUILD_ID` is `m1-3`. It is drawn in the corner and on the main menu. The fixed shots sit in open air and look at Korrath. `tests/camera-sight.test.js` checks that each route sample sits inside the frame with clear space around it, and that the Tide Gate shot can see the gate, crank, idol, drag marks, and rubble. The opening line fades in, holds, and fades out on its own.
+`BUILD_ID` is `m1-4.1`. It is drawn in the corner and on the main menu. The fixed shots sit in open air and look at Korrath. `tests/camera-sight.test.js` checks that each route sample sits inside the frame with clear space around it, and that the Tide Gate shot can see the gate, crank, idol, drag marks, and rubble. The opening line fades in, holds, and fades out on its own.
 
 ## Run
 
@@ -30,10 +30,10 @@ The camera is fixed. The mouse does not orbit it.
 - **WASD** moves relative to the active camera. A cut keeps the old direction until you release the keys or change direction.
 - **Space** jumps. A second press in the air is the double jump.
 - **Tap Left Shift** (release within 0.25 s, with nothing else pressed) toggles crouch. A longer hold charges a heavy.
-- **Left Shift + left mouse** releases the charged heavy. Charge time is how long Shift was held. Tiers are under 0.3 s, 0.3–0.8 s, and 0.8–1.4 s (then it holds at max). Charging stops at `player.unlockedChargeTier`, which is 1 in normal play, so a tier-1 release never vents. `?tiers=2` or `?tiers=3` unlocks higher tiers for testing. While charging, move speed is halved and block is unavailable. Shift+Space, right mouse, or a hit cancels it.
+- **Hold Left Shift, then press E** to fire the charged heavy. **Left Shift + left mouse** does the same thing on the click. Charge time is how long Shift was held up to that press. Tiers are under 0.3 s, 0.3–0.8 s, and 0.8–1.4 s (then it holds at max). After the heavy, the charge stops until Shift is released and pressed again; letting go does not vent and does not crouch. A Shift release with no E and no click still crouches on a short tap or vents a long hold. Charging stops at `player.unlockedChargeTier`, which is 1 in normal play. `?tiers=2` or `?tiers=3` unlocks higher tiers. `?heavy=hold` opts into hold-left-mouse; it is not the default. While charging, move speed is halved and block is unavailable. Shift+Space, right mouse, or a hit cancels it.
 - **Right mouse** tap parries, hold blocks.
 - **Left Shift + Space** dodge-rolls. The hurtbox drops to crouch height for the roll.
-- **R** Ember Wrath, **F** grab / interact, **P** pause. E and Q are unbound. Ctrl and Alt are not bound.
+- **R** Ember Wrath, **F** grab / interact (hold F on the Tide Gate crank), **P** pause. Q is unbound. Ctrl and Alt are not bound.
 - Leaving the tab pauses. Coming back stays paused until Resume.
 
 The same list is on the Controls screen. `?input=1` logs raw events and the charge level. Optional `altHeavy` in `src/config/keymap.js` also treats Alt+click as heavy; it is off, and plain right mouse always blocks.

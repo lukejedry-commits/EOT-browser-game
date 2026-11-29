@@ -5,8 +5,11 @@ import { projectNdc } from '../camera/framing.js';
 import { createCameraRig } from '../camera/rig.js';
 import { CAMERA_ZONES, triggerZones } from '../camera/zone-data.js';
 import { KEYMAP, createActionResolver, axisFromKeys } from '../config/keymap.js';
-import { createSubtitleState, requestBark, stepHint, stepSubtitles } from '../config/subtitles.js';
-import { chargeGlow, createCombatClock, rollHasIFrame } from '../config/combat.js';
+import { createSubtitleState, hushBark, requestBark, stepHint, stepSubtitles } from '../config/subtitles.js';
+import { FRAMES, chargeGlow, createCombatClock, rollHasIFrame } from '../config/combat.js';
+import { ANIM } from '../config/anim.js';
+import { tryBreak } from '../combat/breakables.js';
+import { priestPose, swingPose, weaponTip } from '../combat/pose.js';
 import {
   KNOCKBACK,
   PRIEST,
@@ -32,6 +35,10 @@ import { sampleGamepadStick } from '../core/input.js';
 import { createAirPuff } from '../fx/puff.js';
 import { createEmberCloud } from '../fx/embers.js';
 import { createOrbPool } from '../fx/orbs.js';
+import { createSparks } from '../fx/sparks.js';
+import { createTrails } from '../fx/trails.js';
+import { createGateFx } from '../fx/gate-fx.js';
+import { createTone } from '../fx/tone.js';
 import {
   createCharacter,
   createFixedCuboid,
@@ -41,10 +48,14 @@ import {
   teleportBody,
 } from '../physics/world.js';
 import {
+  ARENA_EXIT,
+  BREAKABLES,
   CEILING_Y,
   COLONNADE_GAP,
+  CRANK_AT,
   GAP,
   GATE_PUSH_ZONE,
+  GATE_SLOT,
   GATE_TRAVEL,
   IDOL_HEIGHT,
   LORE_POINT,
@@ -55,6 +66,17 @@ import {
   WEDGED_OPENING,
   resolveGatePush,
 } from './level-data.js';
+import { DOOR_HOLD_S } from '../camera/holds.js';
+import {
+  PATH_DOOR,
+  TIDE_GATE,
+  createPathDoor,
+  createTideGate,
+  doorPassable,
+  shouldHoldDoor,
+  stepPathDoor,
+  stepTideGate,
+} from '../puzzle/mechanisms.js';
 import {
   createMotorState,
   hurtboxHeight,
@@ -95,6 +117,7 @@ export function createRoute(R, {
   startingOrbs = 0,
   godMode = false,
   priestCount = 3,
+  keymap = KEYMAP,
 } = {}) {
   const world = createWorld(R);
   const scene = new THREE.Scene();
@@ -163,21 +186,23 @@ export function createRoute(R, {
   solid(16, 0.4, 7.6, 0, -0.2, 40.1, 0x465058);
   solid(28, 0.4, 18, 0, -0.2, 53, 0x4e565f);
   solid(0.6, 3, 18, -14, 1.5, 53, 0x3c434c);
-  solid(0.6, 3, 18, 14, 1.5, 53, 0x3c434c);
+  // East wall split so the arena-exit door can open a real gap.
+  solid(0.6, 3, 8.2, 14, 1.5, 48.1, 0x3c434c);
+  solid(0.6, 3, 7.8, 14, 1.5, 58.1, 0x3c434c);
   solid(4, 1, 4, -6, 0.5, 52, 0x6a737c);
   solid(3, 1.4, 3, 4, 0.7, 56, 0x5c656e);
   solid(28, 0.4, 24, 0, -0.2, 74, 0x465058);
   solid(28, 0.4, 20, 0, -0.2, 96, 0x3e464e);
 
   // Rubble: short visual, ceiling collider so a jump cannot clear it.
-  visual(2.2, RUBBLE_VISIBLE_HEIGHT, 2.2, -5, RUBBLE_VISIBLE_HEIGHT / 2, 76, 0x5c5348);
-  visual(0.4, 0.15, 1.4, -5, RUBBLE_VISIBLE_HEIGHT + 0.05, 76, 0xff7a1a);
-  createFixedCuboid(R, world, { x: -5, y: CEILING_Y / 2, z: 76 }, { x: 1.2, y: CEILING_Y / 2, z: 1.2 });
+  const rubbleMesh = visual(2.2, RUBBLE_VISIBLE_HEIGHT, 2.2, -5, RUBBLE_VISIBLE_HEIGHT / 2, 76, 0x5c5348);
+  const rubbleGlow = visual(0.4, 0.15, 1.4, -5, RUBBLE_VISIBLE_HEIGHT + 0.05, 76, 0xff7a1a);
+  const rubbleBody = createFixedCuboid(R, world, { x: -5, y: CEILING_Y / 2, z: 76 }, { x: 1.2, y: CEILING_Y / 2, z: 1.2 });
   visual(0.8, 0.05, 6, -5, 0.03, 73, 0x2a3036);
 
   // Idol: sloped top, not a perch. Visual and collider are separate objects.
   const idolAngle = 0.96;
-  visual(1.2, IDOL_HEIGHT, 2.4, -5, 0.7, 70, 0x6d675e, idolAngle);
+  const idolMesh = visual(1.2, IDOL_HEIGHT, 2.4, -5, 0.7, 70, 0x6d675e, idolAngle);
   const idolBody = world.createRigidBody(
     R.RigidBodyDesc.fixed().setTranslation(-5, 0.7, 70).setRotation(quatX(idolAngle)),
   );
@@ -186,22 +211,46 @@ export function createRoute(R, {
   visual(0.4, 1.2, 0.4, 7.2, 0.6, 73, 0x8a8175);
   visual(1.1, 0.15, 1.1, 7.2, 1.25, 73, 0x8a8175);
 
-  // Portcullis visual. The blocking collider is swapped when the gate wedges.
+  // Portcullis. The slab rides a fixed body whose bottom follows the crank.
   const gateMesh = visual(4.2, GATE_TRAVEL, 0.5, 0, GATE_TRAVEL / 2, 81.2, 0x2c343c);
-  let gateBody = null;
+  const gateState = createTideGate();
+  let gateBody = world.createRigidBody(R.RigidBodyDesc.fixed().setTranslation(0, CEILING_Y / 2, 81.2));
   let gateCollider = null;
+  let gateBottom = -1;
   let wedged = false;
 
-  function syncGate() {
+  function placeGate(bottom) {
+    const minY = Math.max(0, Math.min(CEILING_Y - 0.4, bottom));
+    if (gateCollider && Math.abs(minY - gateBottom) < 0.015) return;
     if (gateCollider) world.removeCollider(gateCollider, true);
-    if (gateBody) world.removeRigidBody(gateBody);
-    const minY = wedged ? WEDGED_OPENING : 0;
-    const height = CEILING_Y - minY;
-    gateBody = world.createRigidBody(R.RigidBodyDesc.fixed().setTranslation(0, minY + height / 2, 81.2));
+    const height = Math.max(0.3, CEILING_Y - minY);
+    gateBody.setTranslation({ x: 0, y: minY + height / 2, z: 81.2 }, true);
     gateCollider = world.createCollider(R.ColliderDesc.cuboid(2.1, height / 2, 0.4), gateBody);
-    gateMesh.position.y = (wedged ? WEDGED_OPENING : 0) + GATE_TRAVEL / 2;
+    gateBottom = minY;
+    gateMesh.position.y = minY + GATE_TRAVEL / 2;
+  }
+  function syncGate() {
+    const bottom = wedged ? WEDGED_OPENING : gateState.height;
+    placeGate(bottom);
   }
   syncGate();
+
+  const doorState = createPathDoor();
+  const doorMesh = visual(0.5, PATH_DOOR.travelM, 2, ARENA_EXIT.x, PATH_DOOR.travelM / 2, ARENA_EXIT.z, 0x3a424c);
+  const leverMesh = visual(0.12, 0.55, 0.12, ARENA_EXIT.x - 1.4, 1.1, ARENA_EXIT.z, 0xc4b8a4);
+  leverMesh.name = 'arena-exit-lever';
+  doorMesh.name = 'arena-exit';
+  let doorBody = world.createRigidBody(
+    R.RigidBodyDesc.fixed().setTranslation(ARENA_EXIT.x, PATH_DOOR.travelM / 2, ARENA_EXIT.z),
+  );
+  let doorCollider = world.createCollider(R.ColliderDesc.cuboid(0.25, PATH_DOOR.travelM / 2, 1), doorBody);
+  createFixedCuboid(
+    R,
+    world,
+    { x: ARENA_EXIT.x, y: (PATH_DOOR.travelM + CEILING_Y) / 2, z: ARENA_EXIT.z },
+    { x: 0.3, y: (CEILING_Y - PATH_DOOR.travelM) / 2, z: 1 },
+  );
+  solid(3.6, 0.4, 3.2, ARENA_EXIT.x + 1.5, -0.2, ARENA_EXIT.z, 0x465058);
   createFixedCuboid(R, world, { x: -4.6, y: CEILING_Y / 2, z: 81.2 }, { x: 2.2, y: CEILING_Y / 2, z: 0.6 });
   createFixedCuboid(R, world, { x: 4.6, y: CEILING_Y / 2, z: 81.2 }, { x: 1.6, y: CEILING_Y / 2, z: 0.6 });
   solid(3.2, THRESHOLD_HEIGHT, 2.4, 8.2, THRESHOLD_HEIGHT / 2, 79.2, 0x5a534c);
@@ -261,6 +310,17 @@ export function createRoute(R, {
   );
   let coralBroken = false;
   let gateRewarded = false;
+  const breakables = BREAKABLES.map((block) => ({ ...block, broken: false }));
+  let idolSeated = false;
+  let idolSlide = null;
+  let crankLatch = false;
+  let crankBarkArmed = true;
+  let grindUntil = 0;
+  let doorHoldUsed = false;
+  let swingArmed = false;
+  let visualPose = swingPose(null, 0, null);
+  let lastNote = '';
+  const trailSamples = [];
 
   solid(1.4, 6, 1.4, -5, 3, 94, 0x3c434c);
   solid(1.4, 6, 1.4, 5, 3, 94, 0x3c434c);
@@ -333,9 +393,12 @@ export function createRoute(R, {
   bodyMesh.position.y = 0.15;
   const head = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.38, 0.38), material(0xd8b090));
   head.position.y = 0.85;
-  const glaive = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.3, 0.08), material(0xff7a1a, true));
-  glaive.position.set(0.42, 0.45, 0.1);
-  figure.add(bodyMesh, head, glaive);
+  const glaive = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.05, 0.08), material(0xff7a1a, true));
+  const arm = new THREE.Group();
+  arm.position.set(0.28, 0.42, 0.02);
+  glaive.position.set(0.06, 0.22, 0.08);
+  arm.add(glaive);
+  figure.add(bodyMesh, head, arm);
   geometries.add(bodyMesh.geometry);
   geometries.add(head.geometry);
   geometries.add(glaive.geometry);
@@ -349,20 +412,30 @@ export function createRoute(R, {
   const puff = createAirPuff();
   const cloud = createEmberCloud();
   const orbs = createOrbPool();
-  scene.add(puff.points, cloud.points, orbs.points);
+  const sparks = createSparks();
+  const trails = createTrails();
+  const gateFx = createGateFx();
+  const tone = createTone();
+  scene.add(puff.points, cloud.points, orbs.points, sparks.points, trails.mesh, gateFx.points);
   geometries.add(puff.points.geometry);
   geometries.add(cloud.points.geometry);
   geometries.add(orbs.points.geometry);
+  geometries.add(sparks.points.geometry);
+  geometries.add(gateFx.points.geometry);
+  for (const geo of trails.geometries) geometries.add(geo);
   materials.add(puff.points.material);
   materials.add(cloud.points.material);
   materials.add(orbs.points.material);
+  materials.add(sparks.points.material);
+  materials.add(gateFx.points.material);
+  for (const mat of trails.materials) materials.add(mat);
 
   const camera = new THREE.PerspectiveCamera(46, 16 / 9, 0.1, 140);
   const motor = createMotorState();
   motor.unlockedChargeTier = unlockedChargeTier === 2 || unlockedChargeTier === 3
     ? unlockedChargeTier
     : 1;
-  const actions = createActionResolver(KEYMAP, () => motor.unlockedChargeTier);
+  const actions = createActionResolver(keymap, () => motor.unlockedChargeTier);
   const combat = createCombatClock(undefined, { lightCount: () => wallet.lightCount() });
   const vent = createVentState();
   let blocking = false;
@@ -412,11 +485,6 @@ export function createRoute(R, {
         urnLinePlayed = true;
         requestBark(subtitles, 'urn_break');
       }
-    }
-    if (!coralBroken && tier >= 3 && Math.hypot(pos.x - CORAL_WALL.x, pos.z - CORAL_WALL.z) < 2.4) {
-      coralBroken = true;
-      coralMesh.visible = false;
-      world.removeRigidBody(coralBody);
     }
   }
   lights.setZone('cam_cell');
@@ -573,15 +641,57 @@ export function createRoute(R, {
     separatePriests(priests);
   }
 
+  function strikeOrigin(position) {
+    const lunge = visualPose.lunge || 0;
+    return {
+      x: position.x + Math.sin(motor.facing) * lunge,
+      y: position.y + 1.05,
+      z: position.z + Math.cos(motor.facing) * lunge,
+    };
+  }
+
+  function applyBreaks(origin) {
+    if (combat.moveId() !== 'heavy' || !combat.hitActive()) return;
+    const hit = {
+      moveId: 'heavy',
+      tier: heavyTier,
+      active: true,
+      x: origin.x,
+      z: origin.z,
+      facing: motor.facing,
+    };
+    for (const block of breakables) {
+      if (!tryBreak(block, hit)) continue;
+      sparks.play({ x: block.x, y: 1.1, z: block.z });
+      puff.play({ x: block.x, y: 0.5, z: block.z });
+      if (block.id === 'rubble') {
+        rubbleMesh.visible = false;
+        rubbleGlow.visible = false;
+        world.removeRigidBody(rubbleBody);
+      } else if (block.id === 'coral') {
+        coralBroken = true;
+        coralMesh.visible = false;
+        world.removeRigidBody(coralBody);
+      }
+    }
+  }
+
   function resolvePlayerHits(position) {
     if (!combat.hitActive() || vitals.dead()) return;
-    const hits = playerStrikeHits(position, motor.facing, combat.moveId(), priests, struckPriests, heavyTier);
+    const origin = strikeOrigin(position);
+    applyBreaks(origin);
+    const hits = playerStrikeHits(origin, motor.facing, combat.moveId(), priests, struckPriests, heavyTier);
     for (const hit of hits) {
       const priest = priests.find((item) => item.id === hit.id);
       if (!priest) continue;
       const result = hurtPriest(priest, hit.damage);
       vitals.gainMp(hit.moveId === 'heavy' ? VITALS.heavyMp : VITALS.lightMp);
       shovePriest(priest, priest.x - position.x, priest.z - position.z, hit.knockback);
+      sparks.play({
+        x: (origin.x + priest.x) * 0.5,
+        y: 1.15,
+        z: (origin.z + priest.z) * 0.5,
+      });
       hitStopMs = hitStopFor(hit.moveId);
       hitStopId = priest.id;
       if (result.killed && hit.moveId === 'heavy') requestBark(subtitles, 'bark_heavy_kill');
@@ -609,6 +719,12 @@ export function createRoute(R, {
       }
       if (verdict !== 'hit') continue;
       const outcome = vitals.apply(PRIEST.swingDamage, { source: 'hit' });
+      crankLatch = true;
+      sparks.play({
+        x: (position.x + priest.x) * 0.5,
+        y: position.y + 0.4,
+        z: (position.z + priest.z) * 0.5,
+      });
       const dx = position.x - priest.x;
       const dz = position.z - priest.z;
       const len = Math.hypot(dx, dz) || 1;
@@ -646,6 +762,7 @@ export function createRoute(R, {
       const pos = readTranslation(actor.body);
       if (!shopId && nearestBrazier(pos)) return t('brazier_prompt');
       if (wedged && pos.z > 79 && pos.z < 83 && Math.abs(pos.x) < 2.4) return 'Crouch';
+      if (!wedged && Math.hypot(pos.x - CRANK_AT.x, pos.z - CRANK_AT.z) < CRANK_AT.reach) return 'Hold F';
       const lore = Math.hypot(pos.x - LORE_POINT.x, pos.z - LORE_POINT.z);
       if (lore < 1.6 && pos.y > 1.6) return t('lore_dagon_hands');
       return '';
@@ -770,15 +887,33 @@ export function createRoute(R, {
         combat.startLight();
         shatterUrns(readTranslation(actor.body), 1);
       }
-      if (!locked && heavy) {
+      if (heavy && (locked || vitals.dead())) {
+        lastNote = vitals.dead() ? 'heavy rejected: dead' : 'heavy rejected: vent';
+        debugLines.push(lastNote);
+        if (debugLines.length > 6) debugLines.shift();
+      } else if (heavy) {
+        lastNote = `heavy ok tier=${heavy.tier} charge=${Math.round(heavy.chargeMs)} via=${heavy.via || 'mouse'}`;
+        debugLines.push(lastNote);
+        if (debugLines.length > 6) debugLines.shift();
         struckPriests.clear();
         heavyTier = heavy.tier ?? 1;
         combat.startHeavy((heavy.chargeMs ?? 0) > 0);
+        swingArmed = true;
         shatterUrns(readTranslation(actor.body), heavy.tier ?? 1);
       }
       if (!locked && resolved.some((item) => item.action === 'parry')) combat.startParry();
       if (!locked && resolved.some((item) => item.action === 'interact')) combat.startGrab();
       if (!frozen) combat.step(dtMs);
+      if (swingArmed && combat.phase() === 'active') {
+        swingArmed = false;
+        flareMs = 0;
+        tone.whoosh();
+      }
+      const moveId = combat.moveId();
+      const frames = moveId === 'heavy'
+        ? FRAMES.heavy
+        : FRAMES.light.find((item) => item.id === moveId) ?? null;
+      visualPose = swingPose(moveId, combat.elapsed(), frames, { tier: heavyTier });
       const toggle = resolved.some((item) => item.action === 'crouch');
       const interact = resolved.some((item) => item.action === 'interact');
 
@@ -910,15 +1045,123 @@ export function createRoute(R, {
         if (grabbed) tryGrab(grabbed);
         const brazier = nearestBrazier(landed);
         if (brazier) shopId = brazier.id;
-        else if (Math.hypot(landed.x - 7.2, landed.z - 73) < 2.2) {
-          wedged = true;
-          syncGate();
+        const nearSlot = Math.hypot(landed.x - GATE_SLOT.x, landed.z - GATE_SLOT.z) < GATE_SLOT.reach;
+        if (!idolSeated && nearSlot && gateState.height >= TIDE_GATE.idolHeightM) {
+          idolSeated = true;
+          idolSlide = 0;
+        }
+      }
+      const heldF = Boolean(ctx.input?.isDown?.('KeyF'));
+      if (!heldF) crankLatch = false;
+      const nearCrank = Math.hypot(landed.x - CRANK_AT.x, landed.z - CRANK_AT.z) < CRANK_AT.reach;
+      const underGate = Math.abs(landed.x) < 2.2 && Math.abs(landed.z - 81.2) < 0.75;
+      const obstructY = underGate && !gateState.wedged
+        ? landed.y + actor.halfHeight + actor.radius + 0.08
+        : null;
+      const gateEvents = stepTideGate(gateState, dtMs / 1000, {
+        cranking: heldF && nearCrank && !crankLatch && !vitals.dead() && !gateState.wedged,
+        seat: idolSeated,
+        obstructY,
+      });
+      wedged = gateState.wedged;
+      for (const event of gateEvents) {
+        const at = { x: 0, y: Math.max(0.4, gateState.height), z: 81.2 };
+        if (event.type === 'click') {
+          gateFx.grit(at);
+          tone.click();
+          if (event.turn === 1 && crankBarkArmed) {
+            crankBarkArmed = false;
+            requestBark(subtitles, 'bark_gate_crank');
+          }
+        } else if (event.type === 'clunk') {
+          gateFx.dust(at);
+          puff.play(at);
+          tone.clunk();
+        } else if (event.type === 'release') {
+          tone.clatter();
+        } else if (event.type === 'wedge') {
+          gateFx.dust({ x: 0, y: WEDGED_OPENING, z: 81.2 });
+          puff.play({ x: 0, y: 0.4, z: 81.2 });
+          tone.grind();
+          grindUntil = simMs + 450;
+          hushBark(subtitles, PATH_DOOR.wedgeSilenceMs);
           if (!gateRewarded) {
             gateRewarded = true;
             wallet.grant(GATE_SOLVED_BURST);
             orbs.burst(landed, 'soul', 8);
           }
         }
+      }
+      if (gateState.height <= 0.02) crankBarkArmed = true;
+      gateFx.setSheeting(gateState.mode === 'raising' && gateState.height > 0.12, {
+        x: 0,
+        y: gateState.height,
+        z: 81.2,
+      });
+      syncGate();
+      if (idolSlide != null) {
+        idolSlide = Math.min(1, idolSlide + dtMs / 400);
+        const x = -5 + (GATE_SLOT.x + 5) * idolSlide;
+        const z = 70 + (GATE_SLOT.z - 70) * idolSlide;
+        idolMesh.position.set(x, 0.7, z);
+        idolBody.setTranslation({ x, y: 0.7, z }, true);
+        if (idolSlide >= 1) idolSlide = null;
+      }
+      const nearLever = Math.hypot(landed.x - (ARENA_EXIT.x - 1.4), landed.z - ARENA_EXIT.z) < ARENA_EXIT.reach;
+      const doorEvents = stepPathDoor(doorState, dtMs / 1000, {
+        pull: interact && nearLever,
+        playerInside: Math.abs(landed.x - ARENA_EXIT.x) < 0.9 && Math.abs(landed.z - ARENA_EXIT.z) < 1.15,
+      });
+      const doorLift = doorState.open * PATH_DOOR.travelM;
+      doorMesh.position.y = PATH_DOOR.travelM / 2 + doorLift;
+      doorBody.setTranslation({ x: ARENA_EXIT.x, y: PATH_DOOR.travelM / 2 + doorLift, z: ARENA_EXIT.z }, true);
+      leverMesh.rotation.z = -Math.min(1, doorState.leverU) * 1.15;
+      for (const event of doorEvents) {
+        if (event.type === 'clunk' || event.type === 'open') {
+          tone.clunk();
+          gateFx.dust({ x: ARENA_EXIT.x, y: 1.6, z: ARENA_EXIT.z });
+          puff.play({ x: ARENA_EXIT.x, y: 0.4, z: ARENA_EXIT.z });
+        } else if (event.type === 'lever' && !doorHoldUsed) {
+          const engaged = priests.some((priest) => priest.alive
+            && priest.state !== 'idle' && priest.state !== 'death' && priest.state !== 'hit');
+          const shot = rig.shown;
+          let offscreen = true;
+          if (shot) {
+            const fov = ((shot.fov ?? 50) * Math.PI) / 180;
+            const projected = projectNdc(
+              shot.position,
+              shot.lookAt,
+              fov,
+              camera.aspect || 16 / 9,
+              { x: ARENA_EXIT.x, y: 1.4, z: ARENA_EXIT.z },
+            );
+            offscreen = projected.behind || Math.abs(projected.ndcX) > 1 || Math.abs(projected.ndcY) > 1;
+          }
+          if (shouldHoldDoor({ offscreen, enemiesEngaged: engaged })) {
+            doorHoldUsed = true;
+            const mid = {
+              x: (landed.x + ARENA_EXIT.x) / 2,
+              y: 1.3,
+              z: (landed.z + ARENA_EXIT.z) / 2,
+            };
+            rig.beginPropHold({
+              position: { x: mid.x - 3.5, y: mid.y + 3, z: mid.z - 3.5 },
+              lookAt: mid,
+              fov: 48,
+            }, DOOR_HOLD_S);
+          }
+        }
+      }
+      if (doorState.phase === 'opening') {
+        const tick = Math.floor(simMs / 200);
+        const prev = Math.floor((simMs - dtMs) / 200);
+        if (tick !== prev) gateFx.dust({ x: ARENA_EXIT.x, y: 2.1, z: ARENA_EXIT.z });
+        tone.grind();
+        grindUntil = simMs + 90;
+      }
+      if (grindUntil > 0 && simMs >= grindUntil) {
+        tone.silence();
+        grindUntil = 0;
       }
       const urnC = urns.find((urn) => urn.id === 'C');
       if (urnC && !urnC.broken) {
@@ -939,12 +1182,51 @@ export function createRoute(R, {
       orbs.step(dtMs);
       priestView?.sync(priests);
       pickupView?.sync(pickups.list(), simMs);
+      trailSamples.length = 0;
+      if (visualPose.trail) {
+        const tip = weaponTip(landed, motor.facing, visualPose);
+        for (let i = 0; i < ANIM.trail.ghosts; i += 1) {
+          const back = i * ANIM.trail.spacing;
+          trailSamples.push({
+            x: tip.x - Math.sin(motor.facing) * back,
+            y: tip.y,
+            z: tip.z - Math.cos(motor.facing) * back,
+            facing: motor.facing,
+            color: ANIM.colors.glaive,
+            scale: 1 - i * 0.22,
+          });
+        }
+      }
+      for (const priest of priests) {
+        if (trailSamples.length >= 16) break;
+        const pose = priestPose(priest, PRIEST);
+        if (!pose.trail) continue;
+        const reach = 0.35 + Math.max(0, Math.sin(pose.armPitch)) * 0.45;
+        trailSamples.push({
+          x: priest.x + Math.sin(priest.facing) * reach,
+          y: 1.2,
+          z: priest.z + Math.cos(priest.facing) * reach,
+          facing: priest.facing,
+          color: ANIM.colors.priest,
+          scale: 0.75,
+        });
+      }
+      trails.sync(trailSamples);
+      arm.rotation.x = visualPose.armPitch;
+      arm.rotation.z = visualPose.armRoll;
+      bodyMesh.rotation.x = visualPose.lean;
+      head.rotation.x = -visualPose.lean * 0.4;
       figure.rotation.y = motor.facing;
+      sparks.step(dtMs);
+      gateFx.step(dtMs);
       return stepMs;
     },
     present(alpha, frameDtMs, paused) {
       if (paused) return;
       tracker.apply(alpha);
+      const face = figure.rotation.y;
+      figure.position.x += Math.sin(face) * visualPose.lunge;
+      figure.position.z += Math.cos(face) * visualPose.lunge;
       const shot = rig.shown;
       if (!shot) return;
       camera.position.set(shot.position.x, shot.position.y, shot.position.z);
@@ -973,6 +1255,36 @@ export function createRoute(R, {
       lights.setZone(zone?.light ?? rig.zoneId);
       latch = null;
       basis = basisFromLook(rig.aimShot.position, rig.aimShot.lookAt);
+    },
+    debugFight() {
+      return {
+        moveId: combat.moveId(),
+        phase: combat.phase(),
+        elapsed: combat.elapsed(),
+        charging: actions.charging(),
+        charge01: actions.charge01(),
+        action: actionText,
+        lastNote,
+        gate: gateState.height,
+        wedged: gateState.wedged,
+        gateMode: gateState.mode,
+        doorOpen: doorState.open,
+        doorPhase: doorState.phase,
+        doorPassable: doorPassable(doorState),
+        propHold: rig.propHoldActive,
+        rubble: breakables.some((block) => block.id === 'rubble' && block.broken),
+        coral: breakables.some((block) => block.id === 'coral' && block.broken),
+        priests: priests.map((priest) => ({
+          id: priest.id,
+          hp: priest.hp,
+          state: priest.state,
+          phase: priest.phase,
+          windingUp: priest.windingUp,
+        })),
+        bark: subtitles.barkId,
+        hush: subtitles.hushMs,
+        swingFlash: flareMs < 500,
+      };
     },
     setDimmed: lights.setDimmed,
     dispose() {

@@ -103,7 +103,11 @@ export function attachInput(buffer, target, hooks = {}) {
     shift: Boolean(event.shiftKey),
     alt: Boolean(event.altKey),
     ctrl: Boolean(event.ctrlKey),
+    target: eventTargetName(event),
   });
+  const lockPointer = (event) => {
+    if (!eventSurfaceIsControl(event)) event.preventDefault();
+  };
   const onKeyDown = (event) => {
     // Stop Space from re-pressing a focused button and Space/arrows from scrolling.
     if (GAME_KEYS.has(event.code)) event.preventDefault();
@@ -129,6 +133,7 @@ export function attachInput(buffer, target, hooks = {}) {
     });
   };
   const onMouseDown = (event) => {
+    lockPointer(event);
     buffer.record({
       kind: 'mouse',
       button: event.button,
@@ -143,6 +148,27 @@ export function attachInput(buffer, target, hooks = {}) {
       button: event.button,
       pressed: false,
       time: getNow(),
+      ...mods(event),
+    });
+  };
+  const onPointerDown = (event) => {
+    lockPointer(event);
+    buffer.record({
+      kind: 'pointer',
+      button: event.button,
+      pressed: true,
+      time: getNow(),
+      pointerType: event.pointerType || '',
+      ...mods(event),
+    });
+  };
+  const onPointerUp = (event) => {
+    buffer.record({
+      kind: 'pointer',
+      button: event.button,
+      pressed: false,
+      time: getNow(),
+      pointerType: event.pointerType || '',
       ...mods(event),
     });
   };
@@ -171,17 +197,49 @@ export function attachInput(buffer, target, hooks = {}) {
   target.addEventListener('keyup', onKeyUp);
   target.addEventListener('mousedown', onMouseDown);
   target.addEventListener('mouseup', onMouseUp);
+  target.addEventListener('pointerdown', onPointerDown);
+  target.addEventListener('pointerup', onPointerUp);
   target.addEventListener('mousemove', onMouseMove);
   target.addEventListener('contextmenu', onContext);
+  target.addEventListener('selectstart', lockPointer);
 
   return () => {
     target.removeEventListener('keydown', onKeyDown);
     target.removeEventListener('keyup', onKeyUp);
     target.removeEventListener('mousedown', onMouseDown);
     target.removeEventListener('mouseup', onMouseUp);
+    target.removeEventListener('pointerdown', onPointerDown);
+    target.removeEventListener('pointerup', onPointerUp);
     target.removeEventListener('mousemove', onMouseMove);
     target.removeEventListener('contextmenu', onContext);
+    target.removeEventListener('selectstart', lockPointer);
   };
+}
+
+export function eventTargetName(event) {
+  const el = event?.target;
+  if (!el) return '';
+  if (el.id) return `#${el.id}`;
+  const tag = el.tagName ? String(el.tagName).toLowerCase() : '';
+  return tag;
+}
+
+export function eventSurfaceIsControl(event) {
+  const el = event?.target;
+  if (!el || typeof el.closest !== 'function') return false;
+  return Boolean(el.closest('button, a, input, select, textarea, label'));
+}
+
+/** One overlay line: raw key or pointer/mouse, with button, shiftKey, and target. */
+export function formatInputLine(event) {
+  const shift = event.shift === true;
+  const target = event.target || '';
+  if (event.kind === 'key') {
+    return `key ${event.code} ${event.pressed ? 'down' : 'up'} shiftKey=${shift} target=${target}`;
+  }
+  const button = event.button == null ? '-' : event.button;
+  const edge = event.pressed === false ? 'up' : event.pressed === true ? 'down' : 'move';
+  return `${event.kind} ${edge} btn=${button} shiftKey=${shift} target=${target}`;
 }
 
 const STICK_DEADZONE = 0.18;

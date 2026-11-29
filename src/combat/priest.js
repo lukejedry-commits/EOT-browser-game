@@ -233,7 +233,7 @@ export function stepPriest(priest, dtMs, player, config = PRIEST) {
 
   if (priest.state === 'swing') {
     priest.timer += dtMs;
-    priest.windingUp = false;
+    priest.windingUp = priest.phase === 'gap';
     if (priest.phase === 'active') {
       if (!priest.struck && priest.timer <= dtMs) {
         events.push({
@@ -249,6 +249,7 @@ export function stepPriest(priest, dtMs, player, config = PRIEST) {
         else {
           priest.phase = 'gap';
           priest.timer = 0;
+          priest.windingUp = true;
         }
       }
     } else if (priest.timer >= config.hitGapMs) {

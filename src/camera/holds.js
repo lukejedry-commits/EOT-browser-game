@@ -15,6 +15,8 @@ export const SAPH_DEATH_BLADE_S = 1.5;
 export const ENDING_BLEND_S = 0.5;
 export const GATE_PUSH_IN_S = 3;
 export const GATE_PUSH_IN_M = 2;
+/** Off-screen path doors. The Tide Gate does not use this. */
+export const DOOR_HOLD_S = 1.5;
 
 export function angelHoldSeconds(config = SUBTITLES) {
   const span = angelSpan(config);

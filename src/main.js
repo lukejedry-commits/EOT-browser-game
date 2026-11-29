@@ -3,8 +3,8 @@ import { BUILD_ID } from './core/build.js';
 import { LIGHTING } from './config/lighting.js';
 import { checkpoint } from './core/checkpoint.js';
 import { loadDialogue, t } from './core/dialogue.js';
-import { CONTROL_LINES } from './config/keymap.js';
-import { attachInput, createInputBuffer, pointerDelta } from './core/input.js';
+import { CONTROL_LINES, keymapFromQuery } from './config/keymap.js';
+import { attachInput, createInputBuffer, formatInputLine, pointerDelta } from './core/input.js';
 import { createLoop } from './core/loop.js';
 import { createSettingsStore } from './core/settings.js';
 import { createPerfOverlay } from './debug/perf.js';
@@ -30,6 +30,7 @@ const priestCount = priestCountFromQuery(params.get('priests'));
 const tierQuery = Number(params.get('tiers'));
 const unlockedChargeTier = tierQuery === 2 || tierQuery === 3 ? tierQuery : 1;
 const startingOrbs = startingOrbsFromQuery(params.get('orbs'));
+const keymap = keymapFromQuery(params.get('heavy'));
 
 const canvas = document.querySelector('#view');
 const ui = document.querySelector('#ui');
@@ -46,7 +47,7 @@ let renderer = null;
 let sceneApi = null;
 let booting = false;
 let lastStepMs = 0;
-let lastEvents = [];
+const frameEvents = [];
 
 const perf = perfEnabled
   ? createPerfOverlay(document.querySelector('#perf'), { buildId: BUILD_ID })
@@ -66,7 +67,7 @@ const loop = createLoop({
   },
   onStep(dtMs, stepEnd) {
     const events = input.consumeUpTo(stepEnd);
-    lastEvents = events;
+    if (events.length) frameEvents.push(...events);
     if (!sceneApi) return 0;
     return sceneApi.step(dtMs, {
       input,
@@ -119,13 +120,13 @@ const loop = createLoop({
       ? { ...hud, visible: mode === 'play' || mode === 'pause' }
       : { visible: false });
     paintEdges(sceneApi.edgeMarkers?.() ?? []);
-    if (inputDebug) paintInput(lastEvents);
+    if (inputDebug) paintInput(frameEvents);
+    frameEvents.length = 0;
     if (mode === 'play' && sceneApi?.shopId) {
       mode = 'brazier';
       hint.hidden = true;
       brazier.show();
     }
-    lastEvents = [];
   },
 });
 
@@ -184,7 +185,7 @@ async function play() {
     sceneApi?.dispose();
     sceneApi = stressEnabled
       ? createStressScene(R)
-      : createRoute(R, { camDebug, unlockedChargeTier, enemyCount, startingOrbs, godMode, priestCount });
+      : createRoute(R, { camDebug, unlockedChargeTier, enemyCount, startingOrbs, godMode, priestCount, keymap });
     applySize();
     checkpoint.save(sceneApi.captureState());
     setMode('play');
@@ -279,11 +280,10 @@ function paintInput(events) {
   const node = document.querySelector('#input-log');
   if (!node) return;
   for (const event of events) {
-    inputLog.push(event.kind === 'key'
-      ? `${event.code} ${event.pressed ? 'down' : 'up'} shift=${event.shift} alt=${event.alt}`
-      : `${event.kind} btn=${event.button} alt=${event.alt}`);
+    if (event.kind === 'pointer' && event.button == null) continue;
+    inputLog.push(formatInputLine(event));
   }
-  while (inputLog.length > 8) inputLog.shift();
+  while (inputLog.length > 12) inputLog.shift();
   const charge = sceneApi?.chargeLevel ? sceneApi.chargeLevel() : 0;
   node.hidden = false;
   const vents = sceneApi?.debugLines?.length ? `${sceneApi.debugLines.join('\n')}\n` : '';
@@ -320,6 +320,7 @@ window.__EOT__ = {
   cameraHoldActive: () => Boolean(sceneApi?.cameraHoldActive),
   puzzleHintsArmed: () => Boolean(sceneApi?.puzzleHintsArmed),
   perfReport: () => perf?.report() ?? null,
+  fight: () => sceneApi?.debugFight?.() ?? null,
 };
 
 fetch(`${import.meta.env.BASE_URL}data/credits.json`)

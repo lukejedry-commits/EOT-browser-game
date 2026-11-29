@@ -46,6 +46,7 @@ export function createCameraRig(zones) {
   let puzzleHintsArmed = false;
   let markers = [];
   let aimShot = null;
+  let propHold = null;
   let combat = null;
   let posSpring = null;
   let lookSpring = null;
@@ -105,7 +106,9 @@ export function createCameraRig(zones) {
     const shot = compose(player, enemies, track);
     markers = shot?.markers ?? [];
     aimShot = shot;
-    return applyIntro(shot);
+    const framed = applyIntro(shot);
+    if (propHold) return propHold.shot;
+    return framed;
   }
 
   return {
@@ -117,6 +120,12 @@ export function createCameraRig(zones) {
     get cameraHoldActive() { return saphLeft != null && saphLeft > 0; },
     get puzzleHintsArmed() { return puzzleHintsArmed; },
     get gateIntroActive() { return gateIntroLeft > 0; },
+    get propHoldActive() { return propHold != null && propHold.left > 0; },
+    beginPropHold(shot, seconds) {
+      if (!shot || !(seconds > 0) || propHold) return false;
+      propHold = { left: seconds, shot: cloneShot(shot) };
+      return true;
+    },
     get locksMovement() { return false; },
     get angelHoldActive() { return angelLeft > 0 && zoneId === 'cam_cell'; },
 
@@ -147,6 +156,10 @@ export function createCameraRig(zones) {
       if (gateIntroLeft > 0) {
         gateIntroLeft = Math.max(0, gateIntroLeft - dt);
         if (gateIntroLeft === 0) puzzleHintsArmed = true;
+      }
+      if (propHold) {
+        propHold.left -= dt;
+        if (propHold.left <= 0) propHold = null;
       }
 
       const zone = currentZone();

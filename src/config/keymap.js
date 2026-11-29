@@ -6,8 +6,10 @@ import { COMBAT, charge01, chargeTier } from './combat.js';
  * The resolver still understands modifier chords (Shift+Space, Shift+LMB)
  * and mouse hold-vs-tap, so a later map can be data only.
  *
- * heavyMode 'shiftClick': Shift+LMB is heavy (default).
- * heavyMode 'holdLMB': holding LMB for heavyHoldMs is heavy.
+ * heavyMode 'shiftClick': Shift+E is the heavy (primary). Shift+LMB is the same
+ * heavy, fired on mousedown. Both read the charge at the key or click.
+ * heavyMode 'holdLMB': holding LMB for heavyHoldMs is heavy. Opt-in only
+ * (`?heavy=hold`). Shift+E still fires the charged heavy immediately.
  */
 
 export const HEAVY_HOLD_MS = 300;
@@ -21,6 +23,7 @@ export const KEYMAP = {
   crouch: { code: 'ShiftLeft', tap: true },
   dodge: { code: 'Space', modifiers: ['shift'] },
   heavy: { mouse: 0, modifiers: ['shift'] },
+  heavyKey: { code: 'KeyE', modifiers: ['shift'] },
   light: { mouse: 0 },
   block: { mouse: 2, hold: true },
   parry: { mouse: 2, tap: true },
@@ -39,7 +42,8 @@ export const CONTROL_LINES = [
   ['Crouch', 'Tap Left Shift'],
   ['Dodge roll', 'Left Shift + Space'],
   ['Light attack', 'Left mouse'],
-  ['Heavy attack', 'Left Shift + left mouse'],
+  ['Heavy attack', 'Hold Left Shift to charge, press E'],
+  ['Heavy (mouse)', 'Left Shift + left mouse'],
   ['Block / parry', 'Right mouse hold / tap'],
   ['Ember Wrath', 'R'],
   ['Grab / interact', 'F'],
@@ -55,6 +59,13 @@ function heavyPayload(chargeMs) {
     charge01: charge01(chargeMs),
     ...COMBAT.tiers[tier],
   };
+}
+
+/** `?heavy=hold` opts into hold-LMB. `?heavy=alt` enables Alt+click. Default stays shiftClick. */
+export function keymapFromQuery(heavyParam, keymap = KEYMAP) {
+  if (heavyParam === 'hold') return { ...keymap, heavyMode: 'holdLMB' };
+  if (heavyParam === 'alt') return { ...keymap, altHeavy: true };
+  return keymap;
 }
 
 export function chargeCapMs(unlockedTier, config = COMBAT) {
@@ -80,6 +91,36 @@ export function createActionResolver(keymap = KEYMAP, unlockedTier = 1) {
   let lmbDown = null;
   let lmbResolved = false;
   let suppressShift = false;
+  /** Recent button edges so a pointerdown and the matching mousedown count once. */
+  const recentButtons = [];
+
+  function duplicateButton(event) {
+    const key = `${event.button}:${event.pressed ? 1 : 0}`;
+    const hit = recentButtons.find((item) => item.key === key && event.time - item.time <= 50);
+    if (hit) return true;
+    recentButtons.push({ key, time: event.time });
+    if (recentButtons.length > 8) recentButtons.shift();
+    return false;
+  }
+
+  function buttonEvent(event) {
+    if (event.button == null) return null;
+    if (event.kind === 'mouse') return event;
+    if (event.kind === 'pointer' && event.dx == null && event.dy == null) return event;
+    return null;
+  }
+
+  function releaseHeavy(actions, event) {
+    const chargeMs = Math.min(maxCharge(), Math.max(0, event.time - shiftDownAt));
+    actions.push({
+      ...heavyPayload(chargeMs),
+      time: event.time,
+      via: event.kind === 'key' ? 'key' : 'mouse',
+    });
+    shiftDirty = true;
+    // Spent. Do not restart the wind-up while Shift is still down.
+    voidCharge(actions, 'heavy');
+  }
 
   function endCharge(actions, stepTime, reason) {
     if (tier !== 0) {
@@ -185,30 +226,30 @@ export function createActionResolver(keymap = KEYMAP, unlockedTier = 1) {
         actions.push({ action: 'interact', time: event.time });
         continue;
       }
+      if (event.kind === 'key' && event.pressed && event.code === 'KeyE') {
+        if (shifted && !chargeVoid && shiftDownAt != null) releaseHeavy(actions, event);
+        continue;
+      }
       if (event.kind === 'key' && event.pressed && shiftDownAt != null) shiftDirty = true;
 
-      if (event.kind === 'mouse' && event.button === 0 && event.pressed) {
-        const altClick = altHeavy && event.alt;
+      const button = buttonEvent(event);
+      if (button && duplicateButton(button)) continue;
+
+      if (button && button.button === 0 && button.pressed) {
+        const altClick = altHeavy && button.alt;
         if (shifted && mode === 'shiftClick' && !chargeVoid && shiftDownAt != null) {
-          shiftDirty = true;
-          const chargeMs = Math.min(maxCharge(), Math.max(0, event.time - shiftDownAt));
-          actions.push({ ...heavyPayload(chargeMs), time: event.time });
-          tier = 0;
-          shiftDownAt = event.time;
-          chargeVoid = false;
-          actions.push({ type: 'chargeTier', tier: 1, previous: 0, chargeMs: 0, charge01: 0 });
-          tier = 1;
+          releaseHeavy(actions, button);
         } else if (altClick) {
-          actions.push({ ...heavyPayload(0), time: event.time });
+          actions.push({ ...heavyPayload(0), time: button.time, via: 'alt' });
         } else if (mode === 'holdLMB') {
-          lmbDown = event.time;
+          lmbDown = button.time;
           lmbResolved = false;
         } else if (!shifted) {
-          actions.push({ action: 'light', time: event.time });
+          actions.push({ action: 'light', time: button.time });
         }
         continue;
       }
-      if (event.kind === 'mouse' && event.button === 0 && !event.pressed && lmbDown != null) {
+      if (button && button.button === 0 && !button.pressed && lmbDown != null) {
         if (!lmbResolved && event.time - lmbDown < HEAVY_HOLD_MS) {
           actions.push({ action: 'light', time: event.time });
         }
@@ -216,16 +257,16 @@ export function createActionResolver(keymap = KEYMAP, unlockedTier = 1) {
         lmbResolved = false;
         continue;
       }
-      if (event.kind === 'mouse' && event.button === 2) {
-        if (event.pressed) {
+      if (button && button.button === 2) {
+        if (button.pressed) {
           if (shiftDownAt != null && !chargeVoid) voidCharge(actions, 'rmb');
-          rmbDown = event.time;
+          rmbDown = button.time;
           rmbBlocking = false;
         } else if (rmbDown != null) {
-          if (!rmbBlocking && event.time - rmbDown <= PARRY_TAP_MS) {
-            actions.push({ action: 'parry', time: event.time });
+          if (!rmbBlocking && button.time - rmbDown <= PARRY_TAP_MS) {
+            actions.push({ action: 'parry', time: button.time });
           } else if (rmbBlocking) {
-            actions.push({ action: 'blockEnd', time: event.time });
+            actions.push({ action: 'blockEnd', time: button.time });
           }
           rmbDown = null;
           rmbBlocking = false;
