@@ -62,6 +62,7 @@ import {
   GATE_PUSH_ZONE,
   GATE_SLOT,
   GATE_TRAVEL,
+  GATE_WALL,
   HINT_ZONES,
   IDOL_HEIGHT,
   LORE_POINT,
@@ -109,6 +110,8 @@ import {
   tryGrab,
 } from '../combat/priest.js';
 import { createLights, createTracker, disposeResources } from './track.js';
+import { createBackdrop } from './backdrop.js';
+import { createStaticBatch } from './static-batch.js';
 import { createPickupView, createPriestView } from './priest-view.js';
 
 const RADIUS = 0.35;
@@ -127,6 +130,7 @@ export function createRoute(R, {
   priestCount = 3,
   keymap = KEYMAP,
   hints: hintsEnabled = true,
+  soulsLog = false,
 } = {}) {
   const world = createWorld(R);
   const scene = new THREE.Scene();
@@ -137,6 +141,7 @@ export function createRoute(R, {
   const lights = createLights(scene);
   const tracker = createTracker();
   const mats = new Map();
+  const batch = createStaticBatch(scene);
 
   function material(color, standard = false) {
     const key = `${color}:${standard}`;
@@ -160,7 +165,7 @@ export function createRoute(R, {
   }
 
   function solid(w, h, d, x, y, z, color) {
-    visual(w, h, d, x, y, z, color);
+    batch.add(w, h, d, x, y, z, color);
     createFixedCuboid(R, world, { x, y, z }, { x: w / 2, y: h / 2, z: d / 2 });
   }
 
@@ -274,13 +279,38 @@ export function createRoute(R, {
     { x: 0.3, y: (CEILING_Y - PATH_DOOR.travelM) / 2, z: 1 },
   );
   solid(3.6, 0.4, 3.2, ARENA_EXIT.x + 1.5, -0.2, ARENA_EXIT.z, 0x465058);
-  createFixedCuboid(R, world, { x: -4.6, y: CEILING_Y / 2, z: 81.2 }, { x: 2.2, y: CEILING_Y / 2, z: 0.6 });
-  createFixedCuboid(R, world, { x: 4.6, y: CEILING_Y / 2, z: 81.2 }, { x: 1.6, y: CEILING_Y / 2, z: 0.6 });
+  for (const piece of GATE_WALL) {
+    batch.add(piece.w, piece.h, piece.d, piece.x, piece.y, piece.z, piece.color);
+    createFixedCuboid(
+      R,
+      world,
+      { x: piece.x, y: piece.y, z: piece.z },
+      { x: piece.w / 2, y: piece.h / 2, z: piece.d / 2 },
+    );
+  }
   solid(3.2, THRESHOLD_HEIGHT, 2.4, 8.2, THRESHOLD_HEIGHT / 2, 79.2, 0x5a534c);
   visual(0.35, 0.35, 0.35, LORE_POINT.x, LORE_POINT.y, LORE_POINT.z, 0xff7a1a);
   visual(0.55, 0.42, 0.48, LORE_POINT.x - 0.85, THRESHOLD_HEIGHT + 0.21, LORE_POINT.z, 0x6d675e);
 
   const wallet = createWallet(startingOrbs);
+  const soulLines = [];
+  function noteSouls(source, amount, expected) {
+    const line = `${source} +${amount} expected ${expected} total ${wallet.orbs()}`;
+    if (!soulsLog) return;
+    console.log(`[souls] ${line}`);
+    soulLines.push(line);
+    if (soulLines.length > 14) soulLines.shift();
+  }
+  function expectedSouls(item) {
+    if (item?.id === 'gate-solved') return GATE_SOLVED_BURST;
+    if (typeof item?.id === 'string' && item.id.startsWith('urn-')) {
+      const id = item.id.slice(4);
+      const urn = [...MAIN_URNS, ...OPTIONAL_URNS].find((entry) => entry.id === id);
+      return urn ? urn.value : item.value;
+    }
+    if (typeof item?.id === 'string' && item.id.startsWith('soul-')) return redOrbsForDrop('priest');
+    return item?.value ?? 0;
+  }
   const vitals = createVitals({ maxHp: wallet.maxHp(), god: godMode });
   const fall = createFallState();
   const urns = [...MAIN_URNS, ...OPTIONAL_URNS].map((urn) => {
@@ -357,33 +387,25 @@ export function createRoute(R, {
   visual(1.2, 0.2, 0.8, 0, 0.2, farLip + 0.3, 0xff7a1a);
   visual(0.3, 0.3, 1.4, 0, 0.4, (nearLip + farLip) / 2, 0x6a6258);
 
-  // One instanced draw for every collider and kill edge that had no mesh.
-  {
-    const dressGeo = new THREE.BoxGeometry(1, 1, 1);
-    const dressMat = new THREE.MeshLambertMaterial({ color: 0x5c5348, flatShading: true });
-    const dress = new THREE.InstancedMesh(dressGeo, dressMat, BOUNDARY_DRESSING.length);
-    dress.frustumCulled = false;
-    dress.name = 'boundary-dressing';
-    const dummy = new THREE.Object3D();
-    BOUNDARY_DRESSING.forEach((piece, index) => {
-      dummy.position.set(piece.x, piece.y, piece.z);
-      dummy.scale.set(piece.w, piece.h, piece.d);
-      dummy.rotation.set(0, 0, 0);
-      dummy.updateMatrix();
-      dress.setMatrixAt(index, dummy.matrix);
-      if (piece.solid) {
-        createFixedCuboid(
-          R,
-          world,
-          { x: piece.x, y: piece.y, z: piece.z },
-          { x: piece.w / 2, y: piece.h / 2, z: piece.d / 2 },
-        );
-      }
-    });
-    dress.instanceMatrix.needsUpdate = true;
-    scene.add(dress);
-    geometries.add(dressGeo);
-    materials.add(dressMat);
+  // Boundary stones share the static batch, so a rail is not its own draw.
+  for (const piece of BOUNDARY_DRESSING) {
+    batch.add(piece.w, piece.h, piece.d, piece.x, piece.y, piece.z, piece.color ?? 0x5c5348);
+    if (piece.solid) {
+      createFixedCuboid(
+        R,
+        world,
+        { x: piece.x, y: piece.y, z: piece.z },
+        { x: piece.w / 2, y: piece.h / 2, z: piece.d / 2 },
+      );
+    }
+  }
+  const backdrop = createBackdrop(scene, batch);
+  for (const geo of backdrop.geometries) geometries.add(geo);
+  for (const mat of backdrop.materials) materials.add(mat);
+  const builtBatch = batch.build();
+  if (builtBatch) {
+    geometries.add(builtBatch.geo);
+    materials.add(builtBatch.mat);
   }
 
   const zones = triggerZones();
@@ -521,7 +543,7 @@ export function createRoute(R, {
   }
   const priestView = priestCount > 0 ? createPriestView(scene, Math.max(priestCount, 1)) : null;
   const loot = createLoot(R, world, { gateZone: GATE_PUSH_ZONE, gateSafe: GATE_PUSH_SAFE });
-  const pickupView = priestCount > 0 ? createPickupView(scene) : null;
+  const pickupView = createPickupView(scene);
   if (priestView) {
     for (const geo of priestView.geometries) geometries.add(geo);
     for (const mat of priestView.materials) materials.add(mat);
@@ -588,7 +610,8 @@ export function createRoute(R, {
   materials.add(gateFx.points.material);
   for (const mat of trails.materials) materials.add(mat);
 
-  const camera = new THREE.PerspectiveCamera(46, 16 / 9, 0.1, 140);
+  const camera = new THREE.PerspectiveCamera(46, 16 / 9, 0.1, 280);
+  let cameraHold = null;
   const motor = createMotorState();
   motor.unlockedChargeTier = unlockedChargeTier === 2 || unlockedChargeTier === 3
     ? unlockedChargeTier
@@ -648,6 +671,7 @@ export function createRoute(R, {
         { kind: 'soul', value: urn.value, id: `urn-${urn.id}` },
         pos,
       );
+      orbs.burst({ x: urn.x, y: urn.y + 0.4, z: urn.z }, 'soul', 8);
       if (!urnLinePlayed) {
         urnLinePlayed = true;
         requestBark(subtitles, 'urn_break');
@@ -790,14 +814,18 @@ export function createRoute(R, {
   function dropPriestLoot(priest, playerPos) {
     const red = redOrbsForDrop(PRIEST.dropKind);
     const extra = otherDropsFor(PRIEST.dropKind);
+    const origin = { x: priest.x, y: priest.y + 0.9, z: priest.z };
     if (red > 0) {
       loot.spawn(priest, { kind: 'soul', value: red, id: `soul-${priest.id}` }, playerPos);
+      orbs.burst(origin, 'soul', 8);
     }
     if (extra.health) {
       loot.spawn(priest, { kind: 'health', value: VITALS.healthOrb, id: `hp-${priest.id}` }, playerPos);
+      orbs.burst(origin, 'health', 4);
     }
     if (extra.mp) {
       loot.spawn(priest, { kind: 'mp', value: VITALS.mpOrb, id: `mp-${priest.id}` }, playerPos);
+      orbs.burst(origin, 'mp', 4);
     }
   }
 
@@ -971,11 +999,13 @@ export function createRoute(R, {
     };
   }
 
+  let shownGround = 0;
   function stepLoot(position, dtMs, canCollect) {
     const gained = loot.step(dtMs, position, { alive: canCollect });
     for (const item of gained) {
       if (item.kind === 'soul') {
         wallet.grant(item.value);
+        noteSouls(item.id || 'soul', item.value, expectedSouls(item));
         flareMs = 0;
       } else if (item.kind === 'health') {
         vitals.heal(item.value);
@@ -993,6 +1023,7 @@ export function createRoute(R, {
         ground.push(item);
       }
     }
+    shownGround = ground.length;
     orbs.follow(souls);
     orbs.step(dtMs);
     priestView?.sync(priests);
@@ -1357,6 +1388,7 @@ export function createRoute(R, {
           if (!gateRewarded) {
             gateRewarded = true;
             wallet.grant(GATE_SOLVED_BURST);
+            noteSouls('gate-solved', GATE_SOLVED_BURST, GATE_SOLVED_BURST);
             orbs.burst(landed, 'soul', 8);
           }
         }
@@ -1445,6 +1477,8 @@ export function createRoute(R, {
       const flare = flareMs < 150 ? 2 : flareMs < 350 ? 2 - (flareMs - 150) / 200 : 1;
       glaive.material.emissiveIntensity = 0.55 * flare * (vent.active ? 0.5 : 1);
       lights.step(dtMs, subtitle.light);
+      backdrop.step(dtMs, ctx.settings?.quality);
+      lights.setStorm(backdrop.flash);
       puff.step(dtMs);
       cloud.setOrigin(position);
       cloud.setMotes(actions.charging() ? Math.max(actions.charge01(), 0.15) : 0);
@@ -1495,7 +1529,7 @@ export function createRoute(R, {
       const face = figure.rotation.y;
       figure.position.x += Math.sin(face) * visualPose.lunge;
       figure.position.z += Math.cos(face) * visualPose.lunge;
-      const shot = rig.shown;
+      const shot = cameraHold || rig.shown;
       if (!shot) return;
       camera.position.set(shot.position.x, shot.position.y, shot.position.z);
       camera.lookAt(shot.lookAt.x, shot.lookAt.y, shot.lookAt.z);
@@ -1592,14 +1626,53 @@ export function createRoute(R, {
         x: urn.x,
         y: urn.y,
         z: urn.z,
+        mesh: Boolean(urn.mesh),
       }));
+    },
+    soulLog() {
+      return soulLines.slice();
+    },
+    debugDrops() {
+      const list = loot.list();
+      return {
+        souls: list.filter((item) => item.kind === 'soul').length,
+        health: list.filter((item) => item.kind === 'health').length,
+        mp: list.filter((item) => item.kind === 'mp').length,
+        shards: orbs.liveCount('soul'),
+        healthSprites: orbs.liveCount('health'),
+        mpSprites: orbs.liveCount('mp'),
+        ground: shownGround,
+      };
+    },
+    debugDressing() {
+      let draws = 0;
+      scene.traverse((obj) => {
+        if (obj.isMesh || obj.isPoints || obj.isLineSegments) draws += 1;
+      });
+      const skyline = scene.getObjectByName('ashdod-skyline');
+      const smoke = scene.getObjectByName('ashdod-smoke');
+      return {
+        draws,
+        backdropDraws: backdrop.draws,
+        staticBatch: builtBatch?.count ?? 0,
+        skyline: Boolean(skyline?.visible),
+        smoke: Boolean(smoke?.visible),
+      };
+    },
+    holdCamera(position, lookAt, fov = 50) {
+      cameraHold = position && lookAt ? { position, lookAt, fov } : null;
     },
     place(position, facing) {
       teleportBody(actor.body, position);
       actor.vy = 0;
       motor.vy = 0;
+      motor.vx = 0;
+      motor.vz = 0;
       actor.grounded = true;
+      motor.crouching = false;
+      motor.dodgeMs = 0;
       if (facing != null) motor.facing = facing;
+      applyHeight();
       tracker.snap(playerTrack);
       rig.snap(position, true);
       const zone = CAMERA_ZONES.find((item) => item.id === rig.zoneId);

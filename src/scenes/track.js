@@ -88,6 +88,7 @@ export function createLights(scene, config = LIGHTING) {
     throw new Error(`light budget is ${config.pointBudget} point lights`);
   }
   let dim = 1;
+  let storm = 0;
   let clockMs = 0;
   const flareMs = new Map();
   let from = null;
@@ -112,9 +113,9 @@ export function createLights(scene, config = LIGHTING) {
   function apply(angel = 0) {
     hemi.color.setHex(shown.sky);
     hemi.groundColor.setHex(config.hemiGround);
-    hemi.intensity = config.hemiIntensity * dim;
+    hemi.intensity = config.hemiIntensity * dim * (1 + storm * 1.6);
     key.color.setHex(shown.key);
-    key.intensity = shown.keyIntensity * dim;
+    key.intensity = shown.keyIntensity * dim * (1 + storm * 0.35);
     points.forEach((light, index) => {
       const point = shown.points[index];
       const angelScale = point.angel ? angel : 1;
@@ -199,6 +200,10 @@ export function createLights(scene, config = LIGHTING) {
     },
     flareBrazier(id) {
       flareMs.set(id, 500);
+    },
+    /** Brief existing-hemi flash. The backdrop does not add a light. */
+    setStorm(amount) {
+      storm = Math.max(0, Math.min(1, amount || 0));
     },
   };
 }

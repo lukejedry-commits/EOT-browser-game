@@ -62,7 +62,7 @@ html, body, #app {
   pointer-events: none;
 }
 
-#prompt, #action-readout, #cam-readout, #input-log {
+#prompt, #action-readout, #cam-readout, #input-log, #soul-log {
   position: fixed;
   z-index: 6;
   margin: 0;
@@ -78,6 +78,16 @@ html, body, #app {
   border: 1px solid var(--ember);
 }
 #action-readout { right: 12px; bottom: 12px; color: var(--muted); }
+#soul-log {
+  left: 12px;
+  top: 12px;
+  max-width: min(420px, calc(100vw - 24px));
+  padding: 6px 8px;
+  background: rgba(8, 6, 10, 0.72);
+  border: 1px solid rgba(255, 122, 26, 0.45);
+  color: var(--ink);
+  white-space: pre-wrap;
+}
 #cam-readout { top: 10px; right: 12px; color: var(--ember); }
 #input-log {
   top: 36px;

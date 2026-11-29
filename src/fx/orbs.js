@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { ORB_COLORS, ORB_POOL } from '../config/economy.js';
 
 const vertex = `
+attribute vec3 color;
 attribute float shape;
 attribute float age;
 varying vec3 vColor;
@@ -12,7 +13,7 @@ void main() {
   vShape = shape;
   vAge = age;
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  gl_PointSize = 14.0 * (180.0 / -mv.z);
+  gl_PointSize = 28.0 * (80.0 / max(2.0, -mv.z));
   gl_Position = projectionMatrix * mv;
 }
 `;
@@ -85,11 +86,12 @@ export function createOrbPool() {
         if (live[i]) continue;
         const ang = (i / count) * Math.PI * 2;
         live[i] = {
-          x: origin.x, y: origin.y, z: origin.z,
-          vx: Math.cos(ang) * 1.4,
-          vy: 1.2 + (i % 3) * 0.3,
-          vz: Math.sin(ang) * 1.4,
+          x: origin.x, y: origin.y + 0.2, z: origin.z,
+          vx: Math.cos(ang) * 1.6,
+          vy: 1.6 + (i % 3) * 0.35,
+          vz: Math.sin(ang) * 1.6,
           age: 0,
+          shape,
         };
         shapes[i] = shape;
         colors[i * 3] = rgb[0];
@@ -138,6 +140,15 @@ export function createOrbPool() {
       geometry.attributes.age.needsUpdate = true;
       geometry.attributes.color.needsUpdate = true;
       geometry.attributes.shape.needsUpdate = true;
+    },
+    /** Sprites currently drawn for a kind. Soul shards, health teardrops, MP diamonds. */
+    liveCount(kind) {
+      const shape = kind === 'health' ? 1 : kind === 'mp' ? 2 : 0;
+      let n = 0;
+      for (const mote of live) {
+        if (mote && mote.shape === shape && mote.age < 1) n += 1;
+      }
+      return n;
     },
   };
 }

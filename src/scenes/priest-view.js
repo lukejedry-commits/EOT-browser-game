@@ -120,8 +120,8 @@ export function createPriestView(scene, capacity = 12) {
   };
 }
 
-export function createPickupView(scene, capacity = 16) {
-  const geo = new THREE.BoxGeometry(0.16, 0.22, 0.16);
+export function createPickupView(scene, capacity = 24) {
+  const geo = new THREE.BoxGeometry(0.28, 0.36, 0.28);
   const mat = new THREE.MeshBasicMaterial({ color: 0xffffff });
   const mesh = new THREE.InstancedMesh(geo, mat, capacity);
   mesh.frustumCulled = false;
@@ -141,9 +141,10 @@ export function createPickupView(scene, capacity = 16) {
       const bob = Math.sin(timeMs * 0.006) * 0.06;
       for (let i = 0; i < n; i += 1) {
         const item = items[i];
-        dummy.position.set(item.x, item.y + bob, item.z);
-        dummy.rotation.set(0, timeMs * 0.002, 0);
-        dummy.scale.setScalar(1);
+        const health = item.kind !== 'mp';
+        dummy.position.set(item.x, item.y + bob + (health ? 0.06 : 0), item.z);
+        dummy.rotation.set(health ? 0 : 0.8, timeMs * 0.002, health ? 0 : 0.8);
+        dummy.scale.set(health ? 0.85 : 1.05, health ? 1.25 : 1.05, health ? 0.85 : 1.05);
         dummy.updateMatrix();
         mesh.setMatrixAt(i, dummy.matrix);
         mesh.setColorAt(i, color.setHex(item.kind === 'mp' ? MP : HEALTH));
