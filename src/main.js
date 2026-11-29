@@ -33,6 +33,7 @@ const unlockedChargeTier = tierQuery === 2 || tierQuery === 3 ? tierQuery : 1;
 const startingOrbs = startingOrbsFromQuery(params.get('orbs'));
 const keymap = keymapFromQuery(params.get('heavy'));
 const hintsEnabled = params.get('hints') !== '0';
+const soulsLog = params.get('souls') === 'log';
 
 const canvas = document.querySelector('#view');
 const ui = document.querySelector('#ui');
@@ -117,6 +118,12 @@ const loop = createLoop({
     }
     const action = document.querySelector('#action-readout');
     if (action) action.textContent = sceneApi.actionText || '';
+    const soulLog = document.querySelector('#soul-log');
+    if (soulLog) {
+      const lines = soulsLog ? (sceneApi.soulLog?.() ?? []) : [];
+      soulLog.hidden = lines.length === 0;
+      soulLog.textContent = lines.join('\n');
+    }
     const contextHint = document.querySelector('#context-hint');
     if (contextHint) {
       const shown = mode === 'play' ? sceneApi.contextHint : null;
@@ -197,7 +204,7 @@ async function play() {
     sceneApi = stressEnabled
       ? createStressScene(R)
       : createRoute(R, {
-        camDebug, unlockedChargeTier, enemyCount, startingOrbs, godMode, priestCount, keymap, hints: hintsEnabled,
+        camDebug, unlockedChargeTier, enemyCount, startingOrbs, godMode, priestCount, keymap, hints: hintsEnabled, soulsLog,
       });
     applySize();
     checkpoint.save(sceneApi.captureState());
@@ -337,6 +344,9 @@ window.__EOT__ = {
   fight: () => sceneApi?.debugFight?.() ?? null,
   loot: () => sceneApi?.debugLoot?.() ?? [],
   souls: () => sceneApi?.orbs?.() ?? 0,
+  soulLog: () => sceneApi?.soulLog?.() ?? [],
+  drops: () => sceneApi?.debugDrops?.() ?? null,
+  holdCamera: (position, lookAt, fov) => sceneApi?.holdCamera?.(position, lookAt, fov),
   hint: () => sceneApi?.debugHint?.() ?? null,
   movePriest: (index, position) => sceneApi?.debugMovePriest?.(index, position) ?? false,
 };

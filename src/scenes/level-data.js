@@ -34,6 +34,78 @@ export const GATE_SLAB = {
   halfZ: 0.4,
 };
 
+/** Walkable footprint. A capsule center outside every rect has left the level. */
+export const PLAYABLE = [
+  { minX: -4.5, maxX: 4.5, minZ: -1.5, maxZ: 9.5 },
+  { minX: -3.5, maxX: 3.5, minZ: 8, maxZ: 26.6 },
+  { minX: -8.5, maxX: 8.5, minZ: 25.8, maxZ: 44.5 },
+  { minX: -14.7, maxX: 17.8, minZ: 43.7, maxZ: 106.6 },
+];
+
+export function insidePlayable(point) {
+  if (!point) return false;
+  return PLAYABLE.some((box) => point.x >= box.minX && point.x <= box.maxX
+    && point.z >= box.minZ && point.z <= box.maxZ);
+}
+
+/**
+ * Full-height cold stone across the Tide Gate. Segments overlap each other
+ * and the portcullis slab so no joint is wider than 0.3 m. The slab opening
+ * is the only way through, and only after the idol wedges it.
+ */
+export const GATE_WALL = [
+  { id: 'gate-west-run', x: -10.6, y: 3, z: 81.2, w: 7.6, h: 6, d: 1.15, color: 0x343b44 },
+  { id: 'gate-west-pier', x: -6.5, y: 3, z: 81.2, w: 1.8, h: 6, d: 1.65, color: 0x2a3138 },
+  { id: 'gate-west-joint', x: -4, y: 3, z: 81.2, w: 4.2, h: 6, d: 1.3, color: 0x3c444c },
+  { id: 'gate-east-joint', x: 4, y: 3, z: 81.2, w: 4, h: 6, d: 1.3, color: 0x3c444c },
+  { id: 'gate-east-pier', x: 6.6, y: 3, z: 81.2, w: 1.8, h: 6, d: 1.65, color: 0x2a3138 },
+  { id: 'gate-east-run', x: 10.7, y: 3, z: 81.2, w: 7.6, h: 6, d: 1.15, color: 0x343b44 },
+];
+
+/** Where the drive-through test pushes Korrath at the closed gate. */
+export const GATE_PROBE_X = [-12.4, -8.2, -6.5, -3.6, -2.05, 0, 2.05, 4.4, 6.6, 11.2, 13.1];
+export const GATE_PROBE_Z = 79.35;
+
+export function spanOf(piece) {
+  return [piece.x - piece.w / 2, piece.x + piece.w / 2];
+}
+
+/** Merge X intervals. Pieces shorter than `minHeight` do not seal a wall. */
+export function mergedSpans(pieces, minHeight = 5) {
+  const spans = pieces
+    .filter((piece) => piece.h >= minHeight)
+    .map(spanOf)
+    .sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const span of spans) {
+    const last = merged[merged.length - 1];
+    if (!last || span[0] > last[1] + 1e-3) merged.push([span[0], span[1]]);
+    else last[1] = Math.max(last[1], span[1]);
+  }
+  return merged;
+}
+
+/**
+ * Widest hole along X in `range` after full-height segments and extra sealed
+ * spans (the closed portcullis) are subtracted.
+ */
+export function widestUnsealedGap(pieces, range, sealed = [], minHeight = 5) {
+  const extras = sealed.map((span) => ({
+    x: (span[0] + span[1]) / 2,
+    w: span[1] - span[0],
+    h: minHeight,
+  }));
+  const covered = mergedSpans([...pieces, ...extras], minHeight);
+  let cursor = range[0];
+  let widest = 0;
+  for (const [start, end] of covered) {
+    if (start > cursor) widest = Math.max(widest, start - cursor);
+    cursor = Math.max(cursor, end);
+  }
+  if (cursor < range[1]) widest = Math.max(widest, range[1] - cursor);
+  return widest;
+}
+
 export const TIDE_BLOCKERS = [
   { id: 'rubble', maxY: CEILING_Y, visibleHeight: RUBBLE_VISIBLE_HEIGHT },
   { id: 'portcullis', maxY: CEILING_Y, visibleHeight: GATE_TRAVEL },
@@ -161,10 +233,12 @@ export const HINT_ZONES = [
 ];
 
 /**
- * Static colliders and kill edges that had no mesh.
- * `solid` ones also get a collider (the open sea edges).
- * The others already had a collider and only needed a visible body.
- * The portcullis itself is not in this list: its mesh is scaled to the slab.
+ * Blockers for edges that are not already a room wall.
+ * `solid` ones get a collider the same size as the mesh.
+ * Interior edges are cold stone at least 3 m. Sea edges are a low cracked
+ * balustrade at least 1 m, with no opening a 0.4 m capsule can walk.
+ * The portcullis is not in this list: its mesh is scaled to the slab.
+ * The Tide Gate wall itself is `GATE_WALL`.
  */
 export const BOUNDARY_DRESSING = [
   {
@@ -178,34 +252,24 @@ export const BOUNDARY_DRESSING = [
     x: 14, y: (2.5 + CEILING_Y) / 2, z: 53.2, w: 0.6, h: CEILING_Y - 2.5, d: 2,
   },
   {
-    id: 'tide-jamb-west',
-    reason: 'Sea-wall pier west of the Tide Gate. The full-height collider had no mesh.',
-    x: -4.6, y: CEILING_Y / 2, z: 81.2, w: 4.4, h: CEILING_Y, d: 1.2,
-  },
-  {
-    id: 'tide-jamb-east',
-    reason: 'Sea-wall pier east of the Tide Gate. The full-height collider had no mesh.',
-    x: 4.6, y: CEILING_Y / 2, z: 81.2, w: 3.2, h: CEILING_Y, d: 1.2,
-  },
-  {
     id: 'colonnade-rail-west-near',
-    reason: 'Broken balustrade on the west sea edge of the near colonnade, marking the drop.',
-    x: -7.65, y: 0.4, z: 29, w: 0.28, h: 0.8, d: 5.4, solid: true,
+    reason: 'Low cracked balustrade on the west sea edge of the near colonnade.',
+    x: -7.65, y: 0.55, z: 29, w: 0.36, h: 1.1, d: 6.6, solid: true, color: 0x5a5348,
   },
   {
     id: 'colonnade-rail-east-near',
-    reason: 'Broken balustrade on the east sea edge of the near colonnade, marking the drop.',
-    x: 7.65, y: 0.4, z: 29, w: 0.28, h: 0.8, d: 5.4, solid: true,
+    reason: 'Low cracked balustrade on the east sea edge of the near colonnade.',
+    x: 7.65, y: 0.55, z: 29, w: 0.36, h: 1.1, d: 6.6, solid: true, color: 0x554e44,
   },
   {
     id: 'colonnade-rail-west-far',
-    reason: 'Broken balustrade on the west sea edge of the far colonnade, marking the drop.',
-    x: -7.65, y: 0.4, z: 40.1, w: 0.28, h: 0.8, d: 7, solid: true,
+    reason: 'Low cracked balustrade on the west sea edge of the far colonnade.',
+    x: -7.65, y: 0.55, z: 40.1, w: 0.36, h: 1.1, d: 8.6, solid: true, color: 0x5a5348,
   },
   {
     id: 'colonnade-rail-east-far',
-    reason: 'Broken balustrade on the east sea edge of the far colonnade, marking the drop.',
-    x: 7.65, y: 0.4, z: 40.1, w: 0.28, h: 0.8, d: 7, solid: true,
+    reason: 'Low cracked balustrade on the east sea edge of the far colonnade.',
+    x: 7.65, y: 0.55, z: 40.1, w: 0.36, h: 1.1, d: 8.6, solid: true, color: 0x554e44,
   },
   {
     id: 'gap-lip-near',
@@ -219,29 +283,90 @@ export const BOUNDARY_DRESSING = [
   },
   {
     id: 'gate-hall-west',
-    reason: 'Cliff-edge lip along the west side of the gate hall, where the floor used to end in open air.',
-    x: -13.8, y: 0.4, z: 74, w: 0.35, h: 0.8, d: 23.2, solid: true,
+    reason: 'Low cracked balustrade along the west sea edge of the gate hall.',
+    x: -13.8, y: 0.55, z: 74, w: 0.42, h: 1.1, d: 24.8, solid: true, color: 0x5a5348,
   },
   {
     id: 'gate-hall-east',
-    reason: 'Cliff-edge lip along the east side of the gate hall, where the floor used to end in open air.',
-    x: 13.8, y: 0.4, z: 74, w: 0.35, h: 0.8, d: 23.2, solid: true,
+    reason: 'Low cracked balustrade along the east sea edge of the gate hall.',
+    x: 13.8, y: 0.55, z: 74, w: 0.42, h: 1.1, d: 24.8, solid: true, color: 0x554e44,
+  },
+  {
+    id: 'arena-north-west',
+    reason: 'Cold stone wall on the arena north wing, beside the colonnade mouth.',
+    x: -11.05, y: 1.5, z: 44.2, w: 6.3, h: 3, d: 0.55, solid: true, color: 0x3c434c,
+  },
+  {
+    id: 'arena-north-east',
+    reason: 'Cold stone wall on the arena north wing, beside the colonnade mouth.',
+    x: 11.05, y: 1.5, z: 44.2, w: 6.3, h: 3, d: 0.55, solid: true, color: 0x3c434c,
+  },
+  {
+    id: 'exit-pad-east',
+    reason: 'Low balustrade on the outer edge of the arena-exit pad.',
+    x: 17.15, y: 0.55, z: 53.2, w: 0.36, h: 1.1, d: 3.5, solid: true, color: 0x5a5348,
+  },
+  {
+    id: 'exit-pad-north',
+    reason: 'Low balustrade on the north edge of the arena-exit pad.',
+    x: 15.7, y: 0.55, z: 54.85, w: 3.1, h: 1.1, d: 0.36, solid: true, color: 0x554e44,
+  },
+  {
+    id: 'exit-pad-south',
+    reason: 'Low balustrade on the south edge of the arena-exit pad.',
+    x: 15.7, y: 0.55, z: 51.55, w: 3.1, h: 1.1, d: 0.36, solid: true, color: 0x554e44,
   },
   {
     id: 'antechamber-west',
-    reason: 'Broken coral rail along the west side of the antechamber, marking the sea drop.',
-    x: -13.8, y: 0.4, z: 96, w: 0.35, h: 0.8, d: 19.2, solid: true,
+    reason: 'Low cracked balustrade along the west sea edge of the antechamber.',
+    x: -13.8, y: 0.55, z: 96, w: 0.42, h: 1.1, d: 21.2, solid: true, color: 0x5a5348,
   },
   {
     id: 'antechamber-east',
-    reason: 'Broken coral rail along the east side of the antechamber, marking the sea drop.',
-    x: 13.8, y: 0.4, z: 96, w: 0.35, h: 0.8, d: 19.2, solid: true,
+    reason: 'Low cracked balustrade along the east sea edge of the antechamber.',
+    x: 13.8, y: 0.55, z: 96, w: 0.42, h: 1.1, d: 21.2, solid: true, color: 0x554e44,
   },
   {
     id: 'antechamber-far',
-    reason: 'Broken pillars and a rail across the far end of the antechamber, past Saph.',
-    x: 0, y: 0.55, z: 105.6, w: 27.2, h: 1.1, d: 0.45, solid: true,
+    reason: 'Cold rubble and a rail across the dead end of the antechamber, past Saph.',
+    x: 0, y: 0.7, z: 105.8, w: 28.2, h: 1.4, d: 0.7, solid: true, color: 0x3e4540,
   },
+  {
+    id: 'antechamber-rubble-west',
+    reason: 'Cold unlit rubble pile against the antechamber dead end.',
+    x: -6.2, y: 0.75, z: 104.3, w: 3.4, h: 1.5, d: 2.1, solid: true, color: 0x454c46,
+  },
+  {
+    id: 'antechamber-rubble-east',
+    reason: 'Cold unlit rubble pile against the antechamber dead end.',
+    x: 6.4, y: 0.6, z: 104.1, w: 2.8, h: 1.2, d: 1.8, solid: true, color: 0x4a5148,
+  },
+];
+
+/** Points just inside an exterior edge, and the direction that would leave. */
+export const BOUNDARY_PROBES = [
+  { id: 'cell-back', x: 0, z: 0.4, wx: 0, wz: -1 },
+  { id: 'cell-west', x: -3.2, z: 4, wx: -1, wz: 0 },
+  { id: 'cell-east', x: 3.2, z: 4, wx: 1, wz: 0 },
+  { id: 'corridor-west', x: -2.15, z: 16, wx: -1, wz: 0 },
+  { id: 'corridor-east', x: 2.15, z: 12, wx: 1, wz: 0 },
+  { id: 'colonnade-west-near', x: -6.6, z: 29, wx: -1, wz: 0 },
+  { id: 'colonnade-east-near', x: 6.6, z: 29, wx: 1, wz: 0 },
+  { id: 'colonnade-west-far', x: -6.6, z: 40, wx: -1, wz: 0 },
+  { id: 'colonnade-east-far', x: 6.6, z: 40, wx: 1, wz: 0 },
+  { id: 'arena-west', x: -12.6, z: 53, wx: -1, wz: 0 },
+  { id: 'arena-east-north', x: 12.6, z: 48, wx: 1, wz: 0 },
+  { id: 'arena-east-south', x: 12.6, z: 58, wx: 1, wz: 0 },
+  { id: 'arena-north-west', x: -11, z: 45.6, wx: 0, wz: -1 },
+  { id: 'arena-north-east', x: 11, z: 45.6, wx: 0, wz: -1 },
+  { id: 'exit-pad-east', x: 16.2, z: 53.2, wx: 1, wz: 0 },
+  { id: 'exit-pad-north', x: 15.6, z: 53.8, wx: 0, wz: 1 },
+  { id: 'exit-pad-south', x: 15.6, z: 52.5, wx: 0, wz: -1 },
+  { id: 'gate-hall-west', x: -12.4, z: 70, wx: -1, wz: 0 },
+  { id: 'gate-hall-east', x: 12.4, z: 74, wx: 1, wz: 0 },
+  { id: 'antechamber-west', x: -12.4, z: 96, wx: -1, wz: 0 },
+  { id: 'antechamber-east', x: 12.4, z: 98, wx: 1, wz: 0 },
+  { id: 'antechamber-far', x: 0, z: 103.6, wx: 0, wz: 1 },
 ];
 
 /** Where Korrath stands when each shot is checked. Chest height is added by the sight test. */

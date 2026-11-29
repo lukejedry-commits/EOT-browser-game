@@ -8,6 +8,7 @@ Mixamo clips must be baked into the character GLBs. Do not ship a raw `assets/an
 
 ## In build
 
+- **Ashdod skyline, roof beams, and set dressing** — procedural geometry in `src/scenes/backdrop.js` — no third-party mesh. Mudbrick roofs, broken towers, harbor masts, a capsized hull, and the temple's inner hall are generated boxes. No aqueducts.
 - **three.js** — mrdoob and contributors — MIT — https://github.com/mrdoob/three.js
 - **Rapier** (`@dimforge/rapier3d-compat`) — Dimforge — Apache-2.0 — https://github.com/dimforge/rapier
 - **Vite** — VoidZero Inc. and contributors — MIT — https://vite.dev/
