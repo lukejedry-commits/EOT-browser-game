@@ -1,7 +1,9 @@
 /**
  * Tide Gate crank and the arena-exit door. Times are seconds.
- * The gate sink is linear so the idol window stays (travel - idol) / (travel / sinkS) = 2.4 s.
- * The door travel is 1.5–2.5 s. A closing door reverses if Korrath is in it.
+ * A full release holds at the top for `holdS`, then sinks with an ease-in
+ * (slow at first). The idol window is holdS plus the ease-in time from
+ * full travel down to the idol: about 4.60 s, still enough for the sprint
+ * push. The door travel is 1.5–2.5 s. A closing door reverses if Korrath is in it.
  */
 
 import { MOVEMENT } from '../config/movement.js';
@@ -11,9 +13,12 @@ export const TIDE_GATE = {
   /** Each ratchet turn. The last partial rise ends in the top clunk. */
   turnM: 0.9,
   raiseS: 3,
+  /** Ease-in sink from the height where the sink started, down to closed. */
   sinkS: 4,
+  /** Pause at full height after a release from the top, before the sink. */
+  holdS: 1.5,
   idolHeightM: 1.4,
-  /** Room-side shove while the gate is not wedged. Existing push zone. */
+  /** Room-side shove while the slab is actually below head height. */
   sinkPush: true,
 };
 
@@ -44,15 +49,28 @@ export function openingClears(bottomM, bodyHeight) {
   return bottomM + 1e-3 >= bodyHeight;
 }
 
-/** Seconds for a linear sink from `fromM` down to `toM`. */
+/**
+ * Seconds of ease-in sink from `fromM` down to `toM`.
+ * The clock starts when the sink starts, so this does not include `holdS`.
+ */
 export function sinkSeconds(fromM, toM, config = TIDE_GATE) {
-  const rate = config.travelM / config.sinkS;
-  if (rate <= 0) return Infinity;
-  return (fromM - toM) / rate;
+  if (!(config.sinkS > 0) || !(fromM > 0)) return Infinity;
+  if (toM >= fromM) return 0;
+  const ratio = Math.min(1, Math.max(0, 1 - toM / fromM));
+  return Math.sqrt(ratio) * config.sinkS;
 }
 
+/**
+ * Seconds after a release from the top until the slab crosses the idol.
+ * Hold at full height, then the ease-in. The sprint push still fits.
+ */
 export function idolWindowS(config = TIDE_GATE) {
-  return sinkSeconds(config.travelM, config.idolHeightM, config);
+  return (config.holdS ?? 0) + sinkSeconds(config.travelM, config.idolHeightM, config);
+}
+
+/** Seconds after a top release until the slab drops to stand height. */
+export function standClearS(standHeight, config = TIDE_GATE) {
+  return (config.holdS ?? 0) + sinkSeconds(config.travelM, standHeight, config);
 }
 
 export function createTideGate() {
@@ -61,7 +79,26 @@ export function createTideGate() {
     mode: 'down',
     clicks: 0,
     wedged: false,
+    /** Height the current sink started from. */
+    sinkFrom: 0,
+    /** Seconds already spent on the ease-in sink. */
+    sinkT: 0,
+    /** Seconds already spent holding at the top. */
+    holdT: 0,
   };
+}
+
+/** Ease-in. 0 at the start of a sink, 1 at the end. Slow, then faster. */
+export function sinkEase(u) {
+  const t = Math.min(1, Math.max(0, u));
+  return t * t;
+}
+
+/** Height along an ease-in sink that started at `fromM`. */
+export function heightOnSink(fromM, sinkT, config = TIDE_GATE) {
+  const span = config.sinkS > 0 ? config.sinkS : 1;
+  const u = Math.min(1, Math.max(0, sinkT / span));
+  return Math.max(0, fromM * (1 - sinkEase(u)));
 }
 
 function noteClicks(state, events, config) {
@@ -107,30 +144,56 @@ export function stepTideGate(state, dtS, input = {}) {
   }
 
   if (state.height > 0) {
-    if (state.mode !== 'sinking') {
-      state.mode = 'sinking';
+    let sinkDt = dt;
+    if (state.mode === 'raising' || state.mode === 'down') {
       events.push({ type: 'release' });
+      const atTop = state.height >= config.travelM - 0.02;
+      if (atTop && (config.holdS ?? 0) > 0) {
+        state.mode = 'holding';
+        state.holdT = 0;
+        state.height = config.travelM;
+      } else {
+        state.mode = 'sinking';
+        state.sinkFrom = state.height;
+        state.sinkT = 0;
+      }
     }
-    const rate = config.travelM / config.sinkS;
-    let next = state.height - rate * dt;
-    const obstruct = input.obstructY;
-    let held = false;
-    if (obstruct != null && next < obstruct && obstruct < state.height) {
-      next = obstruct;
-      held = true;
-      events.push({ type: 'hold' });
+    if (state.mode === 'holding') {
+      state.holdT += dt;
+      state.height = config.travelM;
+      if (state.holdT < config.holdS) {
+        noteClicks(state, events, config);
+        return events;
+      }
+      sinkDt = state.holdT - config.holdS;
+      state.mode = 'sinking';
+      state.sinkFrom = state.height;
+      state.sinkT = 0;
     }
-    if (!held && input.seat && state.height > config.idolHeightM - 0.001 && next <= config.idolHeightM) {
-      next = config.idolHeightM;
-      state.wedged = true;
-      state.mode = 'wedged';
-      events.push({ type: 'wedge' });
-    }
-    state.height = state.wedged ? config.idolHeightM : Math.max(0, next);
-    if (!state.wedged && state.height <= 0) {
-      state.height = 0;
-      state.mode = 'down';
-      events.push({ type: 'slam' });
+    if (state.mode === 'sinking') {
+      state.sinkT += sinkDt;
+      let next = heightOnSink(state.sinkFrom, state.sinkT, config);
+      const obstruct = input.obstructY;
+      let held = false;
+      if (obstruct != null && next < obstruct && obstruct < state.height + 1e-4) {
+        next = obstruct;
+        held = true;
+        const ratio = state.sinkFrom > 0 ? Math.max(0, 1 - obstruct / state.sinkFrom) : 1;
+        state.sinkT = Math.sqrt(ratio) * config.sinkS;
+        events.push({ type: 'hold' });
+      }
+      if (!held && input.seat && state.height > config.idolHeightM - 0.001 && next <= config.idolHeightM) {
+        next = config.idolHeightM;
+        state.wedged = true;
+        state.mode = 'wedged';
+        events.push({ type: 'wedge' });
+      }
+      state.height = state.wedged ? config.idolHeightM : Math.max(0, next);
+      if (!state.wedged && state.height <= 0) {
+        state.height = 0;
+        state.mode = 'down';
+        events.push({ type: 'slam' });
+      }
     }
     noteClicks(state, events, config);
   }

@@ -287,8 +287,9 @@ export function createBrazierMenu(root, hooks) {
     statusEl.textContent = lines.status;
     partialEl.textContent = lines.partial === lines.status ? '' : lines.partial;
     barkEl.textContent = bought;
-    holdEl.textContent = lines.hold;
-    takeEl.textContent = lines.takeback;
+    const menuHint = hooks.menuHint?.() || '';
+    holdEl.textContent = menuHint || lines.hold;
+    takeEl.textContent = menuHint ? '' : lines.takeback;
     leaveEl.textContent = lines.leave;
     pipsEl.innerHTML = pipMarkup(item.pips, litPips(item, state));
 

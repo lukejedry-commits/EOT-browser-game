@@ -30,19 +30,35 @@ export function paintHud(root, state) {
   if (fade) fade.style.opacity = String(state.fade ?? 0);
 }
 
+function lightHit(moveId) {
+  const match = String(moveId ?? '').match(/(\d+)/);
+  return match ? Number(match[1]) : 1;
+}
+
 /**
  * Bottom-right action line. Charge clears carry no `action`, so they must
  * not replace a heavy that fired earlier in the same step.
- * Heavies read `heavy T1` / `heavy T2` / `heavy T3`.
+ * Lights read `light 1` … `light 5`. Heavies read `heavy T1` / `heavy T2` /
+ * `heavy T3`. Parry, block, and dodge use those words. A charge vent reads `vent`.
  */
-export function actionReadout(actions) {
+export function actionReadout(actions, detail = {}) {
   let label = null;
   if (!actions) return null;
   for (const item of actions) {
-    if (!item || typeof item.action !== 'string' || item.action === 'contextmenu') continue;
+    if (!item) continue;
+    if (item.type === 'emberVent' || item.action === 'vent') {
+      label = 'vent';
+      continue;
+    }
+    if (typeof item.action !== 'string' || item.action === 'contextmenu' || item.action === 'blockEnd') {
+      continue;
+    }
     if (item.action === 'heavy') {
       const tier = item.tier >= 3 ? 3 : item.tier === 2 ? 2 : 1;
       label = `heavy T${tier}`;
+    } else if (item.action === 'light') {
+      const moveId = item.hit ?? detail.moveId;
+      label = `light ${lightHit(moveId)}`;
     } else {
       label = item.action;
     }

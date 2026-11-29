@@ -41,11 +41,30 @@ describe('route reach and the Tide Gate', () => {
     expect(derived.jumpApex ?? MOVEMENT.jumpApex).toBeDefined();
   });
 
-  it('shoves only while the gate is not wedged', () => {
+  it('shoves only while the gate is not wedged and the slab is below head height', () => {
     const inside = { x: 0, y: 1, z: 81 };
     expect(resolveGatePush({ wedged: false, position: inside }).shoved).toBe(true);
     expect(resolveGatePush({ wedged: true, position: inside }).shoved).toBe(false);
     expect(resolveGatePush({ wedged: false, position: { x: 0, y: 1, z: 70 } }).shoved).toBe(false);
+    expect(resolveGatePush({
+      wedged: false,
+      position: inside,
+      bottom: 3.5,
+      headY: 1.9,
+      standHeight: 1.8,
+    }).shoved).toBe(false);
+    const low = resolveGatePush({
+      wedged: false,
+      position: inside,
+      bottom: 0.4,
+      headY: 1.9,
+      standHeight: 1.8,
+      fromZ: 78,
+    });
+    expect(low.shoved).toBe(true);
+    expect(low.position.x).toBe(inside.x);
+    expect(low.position.z).toBeLessThan(inside.z);
+    expect(inside.z - low.position.z).toBeLessThan(1.2);
   });
 });
 

@@ -89,6 +89,19 @@ describe('heavy readout', () => {
     ], 10))).toBe('heavy T1');
   });
 
+  it('labels light combo hits, parry, block, dodge, and a vent', () => {
+    expect(actionReadout([{ action: 'light' }], { moveId: 'light1' })).toBe('light 1');
+    expect(actionReadout([{ action: 'light' }], { moveId: 'light4' })).toBe('light 4');
+    expect(actionReadout([{ action: 'parry' }])).toBe('parry');
+    expect(actionReadout([{ action: 'block' }])).toBe('block');
+    expect(actionReadout([{ action: 'dodge' }])).toBe('dodge');
+    expect(actionReadout([{ type: 'emberVent', tier: 2 }])).toBe('vent');
+    expect(actionReadout([
+      { action: 'heavy', tier: 2 },
+      { type: 'chargeTier', tier: 0 },
+    ])).toBe('heavy T2');
+  });
+
   it('writes the HUD readout for Shift+E and Shift+click', async () => {
     const R = await loadRapier();
     const keyed = createRoute(R, { priestCount: 0, unlockedChargeTier: 3 });
@@ -115,6 +128,57 @@ describe('heavy readout', () => {
     });
     expect(clicked.actionText).toBe('heavy T1');
     clicked.dispose();
+  }, 20000);
+
+  it('posts every attack to the HUD readout', async () => {
+    const R = await loadRapier();
+    const route = createRoute(R, { priestCount: 0, unlockedChargeTier: 3, godMode: true });
+
+    function tap(events) {
+      route.step(FIXED_DT_MS, { ...quiet, events });
+    }
+
+    tap([press({ kind: 'mouse', button: 0, time: 0 })]);
+    expect(route.actionText).toBe('light 1');
+    tap([press({ kind: 'mouse', button: 0, time: 80 })]);
+    expect(route.actionText).toBe('light 2');
+    tap([press({ kind: 'mouse', button: 0, time: 160 })]);
+    expect(route.actionText).toBe('light 3');
+
+    tap([
+      press({ kind: 'mouse', button: 2, time: 100 }),
+      { kind: 'mouse', button: 2, pressed: false, time: 140 },
+    ]);
+    expect(route.actionText).toBe('parry');
+
+    tap([
+      press({ kind: 'key', code: 'ShiftLeft', time: 160 }),
+      press({ kind: 'key', code: 'Space', time: 180, shift: true }),
+    ]);
+    expect(route.actionText).toBe('dodge');
+
+    const blocker = createRoute(R, { priestCount: 0, unlockedChargeTier: 3, godMode: true });
+    blocker.step(FIXED_DT_MS, {
+      ...quiet,
+      events: [press({ kind: 'mouse', button: 2, time: 0 })],
+    });
+    for (let i = 0; i < 12; i += 1) blocker.step(FIXED_DT_MS, quiet);
+    expect(blocker.actionText).toBe('block');
+    blocker.dispose();
+
+    const venter = createRoute(R, { priestCount: 0, unlockedChargeTier: 3, godMode: true });
+    venter.step(FIXED_DT_MS, {
+      ...quiet,
+      events: [press({ kind: 'key', code: 'ShiftLeft', time: 0 })],
+    });
+    for (let i = 0; i < 28; i += 1) venter.step(FIXED_DT_MS, quiet);
+    venter.step(FIXED_DT_MS, {
+      ...quiet,
+      events: [{ kind: 'key', code: 'ShiftLeft', pressed: false, time: 500 }],
+    });
+    expect(venter.actionText).toBe('vent');
+    venter.dispose();
+    route.dispose();
   }, 20000);
 });
 

@@ -14,6 +14,7 @@ import { createStressScene } from './scenes/stress.js';
 import { createMenus } from './ui/menus.js';
 import { godFromQuery, priestCountFromQuery } from './config/damage.js';
 import { startingOrbsFromQuery } from './config/economy.js';
+import { HINTS } from './config/hints.js';
 import { paintHud } from './ui/hud.js';
 import { createBrazierMenu } from './ui/brazier.js';
 import './style.css';
@@ -31,6 +32,7 @@ const tierQuery = Number(params.get('tiers'));
 const unlockedChargeTier = tierQuery === 2 || tierQuery === 3 ? tierQuery : 1;
 const startingOrbs = startingOrbsFromQuery(params.get('orbs'));
 const keymap = keymapFromQuery(params.get('heavy'));
+const hintsEnabled = params.get('hints') !== '0';
 
 const canvas = document.querySelector('#view');
 const ui = document.querySelector('#ui');
@@ -115,6 +117,15 @@ const loop = createLoop({
     }
     const action = document.querySelector('#action-readout');
     if (action) action.textContent = sceneApi.actionText || '';
+    const contextHint = document.querySelector('#context-hint');
+    if (contextHint) {
+      const shown = mode === 'play' ? sceneApi.contextHint : null;
+      const text = hintsEnabled ? (shown?.text || '') : '';
+      const opacity = hintsEnabled ? (shown?.opacity ?? 0) : 0;
+      contextHint.textContent = text;
+      contextHint.style.opacity = String(opacity);
+      contextHint.hidden = !text || opacity <= 0.02;
+    }
     const hud = sceneApi.hudState?.();
     paintHud(document.querySelector('#app'), hud
       ? { ...hud, visible: mode === 'play' || mode === 'pause' }
@@ -185,7 +196,9 @@ async function play() {
     sceneApi?.dispose();
     sceneApi = stressEnabled
       ? createStressScene(R)
-      : createRoute(R, { camDebug, unlockedChargeTier, enemyCount, startingOrbs, godMode, priestCount, keymap });
+      : createRoute(R, {
+        camDebug, unlockedChargeTier, enemyCount, startingOrbs, godMode, priestCount, keymap, hints: hintsEnabled,
+      });
     applySize();
     checkpoint.save(sceneApi.captureState());
     setMode('play');
@@ -234,6 +247,7 @@ const brazier = createBrazierMenu(document.querySelector('#app'), {
     sceneApi?.pour?.(id, progress, direction, dtMs) ?? null
   ),
   onTick: (dtMs) => sceneApi?.tickShop?.(dtMs),
+  menuHint: () => (hintsEnabled ? HINTS.brazierMenu : ''),
   onClose() {
     sceneApi?.closeShop();
     brazier.hide();
@@ -323,6 +337,7 @@ window.__EOT__ = {
   fight: () => sceneApi?.debugFight?.() ?? null,
   loot: () => sceneApi?.debugLoot?.() ?? [],
   souls: () => sceneApi?.orbs?.() ?? 0,
+  hint: () => sceneApi?.debugHint?.() ?? null,
   movePriest: (index, position) => sceneApi?.debugMovePriest?.(index, position) ?? false,
 };
 

@@ -209,7 +209,8 @@ describe('swing poses track the active window', () => {
 
 describe('doors take time and do not crush', () => {
   it('keeps the gate blocking at 0.2 s and passable after the full raise', () => {
-    expect(idolWindowS()).toBeCloseTo(2.4, 5);
+    expect(TIDE_GATE.holdS).toBe(1.5);
+    expect(idolWindowS()).toBeCloseTo(1.5 + 4 * Math.sqrt(1 - 1.4 / 3.5), 5);
     expect(TIDE_GATE.raiseS).toBe(3);
     expect(TIDE_GATE.sinkS).toBe(4);
     const early = createTideGate();
@@ -224,25 +225,25 @@ describe('doors take time and do not crush', () => {
     const sinking = createTideGate();
     stepTideGate(sinking, TIDE_GATE.raiseS, { cranking: true });
     let elapsed = 0;
-    while (sinking.height > TIDE_GATE.idolHeightM + 1e-4 && elapsed < 5) {
+    while (sinking.height > TIDE_GATE.idolHeightM + 1e-4 && elapsed < 8) {
       stepTideGate(sinking, 1 / 60, { cranking: false });
       elapsed += 1 / 60;
     }
-    expect(elapsed).toBeGreaterThan(2.3);
-    expect(elapsed).toBeLessThan(2.5);
+    expect(elapsed).toBeGreaterThan(idolWindowS() - 0.05);
+    expect(elapsed).toBeLessThan(idolWindowS() + 0.05);
     expect(sinking.wedged).toBe(false);
   });
 
   it('stops a sinking gate above Korrath and wedges onto a seated idol', () => {
     const held = createTideGate();
     stepTideGate(held, TIDE_GATE.raiseS, { cranking: true });
-    stepTideGate(held, 2, { cranking: false, obstructY: 2.2 });
+    stepTideGate(held, TIDE_GATE.holdS + TIDE_GATE.sinkS, { cranking: false, obstructY: 2.2 });
     expect(held.height).toBeCloseTo(2.2, 2);
     expect(held.wedged).toBe(false);
 
     const seated = createTideGate();
     stepTideGate(seated, TIDE_GATE.raiseS, { cranking: true });
-    const events = stepTideGate(seated, TIDE_GATE.sinkS, { cranking: false, seat: true });
+    const events = stepTideGate(seated, TIDE_GATE.holdS + TIDE_GATE.sinkS, { cranking: false, seat: true });
     expect(seated.wedged).toBe(true);
     expect(seated.height).toBeCloseTo(TIDE_GATE.idolHeightM, 4);
     expect(events.some((event) => event.type === 'wedge')).toBe(true);

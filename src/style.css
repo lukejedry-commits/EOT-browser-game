@@ -45,6 +45,23 @@ html, body, #app {
   pointer-events: none;
 }
 
+#context-hint {
+  position: fixed;
+  left: 50%;
+  bottom: 96px;
+  transform: translateX(-50%);
+  z-index: 6;
+  margin: 0;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 8px 14px;
+  background: rgba(8, 6, 10, 0.72);
+  border: 1px solid var(--ember);
+  color: var(--ink);
+  font: 15px/1.35 "Segoe UI", system-ui, sans-serif;
+  text-align: center;
+  pointer-events: none;
+}
+
 #prompt, #action-readout, #cam-readout, #input-log {
   position: fixed;
   z-index: 6;

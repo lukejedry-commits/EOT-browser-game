@@ -11,6 +11,12 @@ import { PRIEST, windupForSwing } from '../config/damage.js';
  * Slots sit off the center lane (x = 0) so a sprint from the colonnade
  * into the Tide Gate is not body-blocked. Extra slots fill `?priests=N`.
  */
+/** Capsule used for static collision. Center sits on `priest.y`. */
+export const PRIEST_BODY = {
+  radius: 0.34,
+  halfHeight: 0.46,
+};
+
 export const PRIEST_SLOTS = [
   { x: -8, y: 0.9, z: 56 },
   { x: 8, y: 0.9, z: 56 },
@@ -169,9 +175,12 @@ export function stepPriest(priest, dtMs, player, config = PRIEST) {
     priest.timer += dtMs;
     priest.windingUp = false;
     applyKnock(priest, dtMs);
+    if (!priest.lootSent) {
+      priest.lootSent = true;
+      events.push({ type: 'drop', id: priest.id, kind: config.dropKind });
+    }
     if (!priest.dropped && priest.timer >= config.deathMs + config.dissolveMs) {
       priest.dropped = true;
-      events.push({ type: 'drop', id: priest.id, kind: config.dropKind });
     }
     return events;
   }
