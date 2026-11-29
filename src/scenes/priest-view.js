@@ -6,6 +6,7 @@
 
 import * as THREE from 'three';
 import { PRIEST } from '../config/damage.js';
+import { priestPose } from '../combat/pose.js';
 
 const ROBE = 0x24302c;
 const HEAD = 0x8aa39a;
@@ -29,7 +30,7 @@ function capeMaterial() {
   });
 }
 
-export const PRIEST_MESH_DRAWS = 3;
+export const PRIEST_MESH_DRAWS = 4;
 export const PICKUP_MESH_DRAWS = 1;
 
 export function createPriestView(scene, capacity = 12) {
@@ -52,6 +53,7 @@ export function createPriestView(scene, capacity = 12) {
   const robe = mesh(new THREE.BoxGeometry(0.72, 1.35, 0.46), lambert());
   const head = mesh(new THREE.BoxGeometry(0.32, 0.26, 0.3), lambert());
   const cape = mesh(new THREE.BoxGeometry(0.8, 0.95, 0.1), capeMaterial());
+  const arm = mesh(new THREE.BoxGeometry(0.12, 0.72, 0.12), lambert());
 
   function place(inst, index, x, y, z, rotX, rotY, rotZ, scale = 1) {
     dummy.position.set(x, y, z);
@@ -71,37 +73,49 @@ export function createPriestView(scene, capacity = 12) {
       robe.count = n;
       head.count = n;
       cape.count = n;
+      arm.count = n;
       robe.visible = n > 0;
       head.visible = n > 0;
       cape.visible = n > 0;
+      arm.visible = n > 0;
       for (let i = 0; i < n; i += 1) {
         const priest = shown[i];
+        const pose = priestPose(priest, PRIEST);
         const dying = priest.state === 'death';
         const dissolve = dying && priest.timer > PRIEST.deathMs
           ? Math.min(1, (priest.timer - PRIEST.deathMs) / PRIEST.dissolveMs)
           : 0;
         const scale = 1 - dissolve;
-        const sink = dying ? Math.min(0.7, priest.timer / PRIEST.deathMs) * 0.55 : 0;
-        const pitch = dying ? Math.min(1.1, priest.timer / PRIEST.deathMs) : 0;
-        const sway = priest.windingUp ? Math.sin(priest.timer * 0.028) * 0.18 : 0;
-        place(robe, i, priest.x, 0.72 - sink, priest.z, pitch, priest.facing, sway, scale);
-        place(head, i, priest.x, 1.48 - sink, priest.z, pitch * 0.4, priest.facing, 0, scale);
+        const sink = dying ? Math.min(0.9, priest.timer / PRIEST.deathMs) * 0.7 : 0;
+        const pitch = pose.lean || 0;
+        const flinch = pose.flinch ? Math.sin(priest.timer * 0.05) * 0.12 : 0;
+        place(robe, i, priest.x, 0.72 - sink, priest.z, pitch, priest.facing, flinch, scale);
+        place(head, i, priest.x, 1.48 - sink, priest.z, pitch * 0.35, priest.facing, 0, scale);
         const back = 0.24;
         const capeX = priest.x - Math.sin(priest.facing) * back;
         const capeZ = priest.z - Math.cos(priest.facing) * back;
-        place(cape, i, capeX, 0.95 - sink, capeZ, pitch, priest.facing, sway * 1.4, scale);
+        place(cape, i, capeX, 0.95 - sink, capeZ, pitch, priest.facing, flinch, scale);
+        const armReach = 0.42;
+        const armX = priest.x + Math.sin(priest.facing) * (0.28 + Math.sin(pose.armPitch) * armReach);
+        const armZ = priest.z + Math.cos(priest.facing) * (0.28 + Math.sin(pose.armPitch) * armReach);
+        const armY = 1.15 - sink + Math.cos(pose.armPitch) * 0.28;
+        place(arm, i, armX, armY, armZ, pose.armPitch, priest.facing, 0, scale);
         robe.setColorAt(i, color.setHex(priest.flashMs > 0 ? FLASH : ROBE));
-        const headHex = priest.flashMs > 0 ? FLASH : priest.windingUp ? CAPE : HEAD;
-        const capeHex = priest.flashMs > 0 ? FLASH : priest.windingUp ? WIND : CAPE;
+        const telling = priest.windingUp || pose.glow > 0.4;
+        const headHex = priest.flashMs > 0 ? FLASH : telling ? CAPE : HEAD;
+        const capeHex = priest.flashMs > 0 ? FLASH : telling ? WIND : CAPE;
         head.setColorAt(i, color.setHex(headHex));
         cape.setColorAt(i, color.setHex(capeHex));
+        arm.setColorAt(i, color.setHex(priest.flashMs > 0 ? FLASH : telling ? WIND : ROBE));
       }
       robe.instanceMatrix.needsUpdate = true;
       head.instanceMatrix.needsUpdate = true;
       cape.instanceMatrix.needsUpdate = true;
+      arm.instanceMatrix.needsUpdate = true;
       if (robe.instanceColor) robe.instanceColor.needsUpdate = true;
       if (head.instanceColor) head.instanceColor.needsUpdate = true;
       if (cape.instanceColor) cape.instanceColor.needsUpdate = true;
+      if (arm.instanceColor) arm.instanceColor.needsUpdate = true;
     },
   };
 }

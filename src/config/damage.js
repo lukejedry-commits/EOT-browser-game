@@ -104,10 +104,15 @@ export const PRIEST = {
   /** DEFAULT. Priest only connects in front of himself. */
   swingDot: 0.15,
   approachSpeed: 2.4,
-  hitActiveMs: 160,
-  /** Longer than VITALS.hitIFrameMs so the second hit is not i-framed. */
-  hitGapMs: 240,
-  recoverMs: 680,
+  /** Active window of each swing. The arm is in the strike arc for this long. */
+  hitActiveMs: 150,
+  /**
+   * Windup into hit 2. Longer than VITALS.hitIFrameMs so the second hit is
+   * not i-framed. The priest holds the raised-arm tell for this whole gap.
+   */
+  hitGapMs: 300,
+  /** Punish window. The priest stays slumped for this long. */
+  recoverMs: 600,
   idleMs: 180,
   /** DEFAULT. Flinch. Does not cancel an active swing window. */
   hitStunMs: 200,

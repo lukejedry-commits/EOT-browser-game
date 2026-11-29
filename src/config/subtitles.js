@@ -30,6 +30,7 @@ export function createSubtitleState() {
     barkId: null,
     barkElapsed: 0,
     qte: false,
+    hushMs: 0,
   };
 }
 
@@ -47,14 +48,22 @@ export function angelOpacity(elapsed, config = SUBTITLES) {
  * During a QTE the bark is dropped and not stored.
  */
 export function requestBark(state, id) {
-  if (state.qte || !id) return false;
+  if (state.qte || state.hushMs > 0 || !id) return false;
   state.barkId = id;
   state.barkElapsed = 0;
   return true;
 }
 
+/** Drop the current line and ignore barks for `ms`. Used after the gate wedge. */
+export function hushBark(state, ms) {
+  state.barkId = null;
+  state.barkElapsed = 0;
+  state.hushMs = Math.max(0, ms);
+}
+
 export function stepSubtitles(state, dtMs, config = SUBTITLES) {
   state.elapsed += dtMs;
+  if (state.hushMs > 0) state.hushMs = Math.max(0, state.hushMs - dtMs);
   if (state.barkId) {
     state.barkElapsed += dtMs;
     if (state.barkElapsed >= config.barkHoldMs) {
