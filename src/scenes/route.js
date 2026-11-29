@@ -5,6 +5,7 @@ import { projectNdc } from '../camera/framing.js';
 import { createCameraRig } from '../camera/rig.js';
 import { CAMERA_ZONES, triggerZones } from '../camera/zone-data.js';
 import { KEYMAP, createActionResolver, axisFromKeys } from '../config/keymap.js';
+import { actionReadout } from '../ui/hud.js';
 import { createSubtitleState, hushBark, requestBark, stepHint, stepSubtitles } from '../config/subtitles.js';
 import { FRAMES, chargeGlow, createCombatClock, rollHasIFrame } from '../config/combat.js';
 import { ANIM } from '../config/anim.js';
@@ -48,12 +49,14 @@ import {
   teleportBody,
 } from '../physics/world.js';
 import {
+  ARENA_BLOCKS,
   ARENA_EXIT,
   BREAKABLES,
   CEILING_Y,
   COLONNADE_GAP,
   CRANK_AT,
   GAP,
+  GATE_PUSH_SAFE,
   GATE_PUSH_ZONE,
   GATE_SLOT,
   GATE_TRAVEL,
@@ -88,7 +91,7 @@ import {
 import { createVentState, startVent, stepVent, ventAllowsRoll, ventBlocksCombat, ventSpeedScale } from '../player/vent.js';
 import { createVitals } from '../player/vitals.js';
 import { createFallState, gapRespawn } from '../player/fall.js';
-import { createPickups } from '../combat/drops.js';
+import { createLoot } from '../combat/loot.js';
 import { judgePriestStrike, playerStrikeHits } from '../combat/exchange.js';
 import {
   hurtPriest,
@@ -189,8 +192,21 @@ export function createRoute(R, {
   // East wall split so the arena-exit door can open a real gap.
   solid(0.6, 3, 8.2, 14, 1.5, 48.1, 0x3c434c);
   solid(0.6, 3, 7.8, 14, 1.5, 58.1, 0x3c434c);
-  solid(4, 1, 4, -6, 0.5, 52, 0x6a737c);
-  solid(3, 1.4, 3, 4, 0.7, 56, 0x5c656e);
+  const ARENA_BLOCK_COLOR = {
+    'past-gap-west': 0x6a737c,
+    'past-gap-east': 0x5c656e,
+  };
+  for (const block of ARENA_BLOCKS) {
+    solid(
+      block.w,
+      block.h,
+      block.d,
+      block.x,
+      block.y,
+      block.z,
+      ARENA_BLOCK_COLOR[block.id] ?? 0x6a737c,
+    );
+  }
   solid(28, 0.4, 24, 0, -0.2, 74, 0x465058);
   solid(28, 0.4, 20, 0, -0.2, 96, 0x3e464e);
 
@@ -362,7 +378,7 @@ export function createRoute(R, {
 
   const priests = spawnPriests(priestCount);
   const priestView = priestCount > 0 ? createPriestView(scene, Math.max(priestCount, 1)) : null;
-  const pickups = createPickups();
+  const loot = createLoot(R, world, { gateZone: GATE_PUSH_ZONE, gateSafe: GATE_PUSH_SAFE });
   const pickupView = priestCount > 0 ? createPickupView(scene) : null;
   if (priestView) {
     for (const geo of priestView.geometries) geometries.add(geo);
@@ -479,8 +495,11 @@ export function createRoute(R, {
       urn.broken = true;
       urn.mat.emissiveIntensity = 0.05;
       urn.mesh.scale.y = 0.3;
-      wallet.grant(urn.value);
-      orbs.burst({ x: urn.x, y: urn.y, z: urn.z }, 'soul', 6);
+      loot.spawn(
+        { x: urn.x, y: urn.y, z: urn.z },
+        { kind: 'soul', value: urn.value, id: `urn-${urn.id}` },
+        pos,
+      );
       if (!urnLinePlayed) {
         urnLinePlayed = true;
         requestBark(subtitles, 'urn_break');
@@ -619,14 +638,18 @@ export function createRoute(R, {
     }
   }
 
-  function dropPriestLoot(priest) {
+  function dropPriestLoot(priest, playerPos) {
     const red = redOrbsForDrop(PRIEST.dropKind);
-    if (red > 0) wallet.grant(red);
     const extra = otherDropsFor(PRIEST.dropKind);
-    pickups.spawn(priest, extra);
-    orbs.burst({ x: priest.x, y: priest.y + 0.8, z: priest.z }, 'soul', 6);
-    if (extra.health) orbs.burst({ x: priest.x, y: priest.y + 0.6, z: priest.z }, 'health', 3);
-    if (extra.mp) orbs.burst({ x: priest.x, y: priest.y + 0.6, z: priest.z }, 'mp', 3);
+    if (red > 0) {
+      loot.spawn(priest, { kind: 'soul', value: red, id: `soul-${priest.id}` }, playerPos);
+    }
+    if (extra.health) {
+      loot.spawn(priest, { kind: 'health', value: VITALS.healthOrb, id: `hp-${priest.id}` }, playerPos);
+    }
+    if (extra.mp) {
+      loot.spawn(priest, { kind: 'mp', value: VITALS.mpOrb, id: `mp-${priest.id}` }, playerPos);
+    }
   }
 
   function stepPriests(position, dtMs, frozen) {
@@ -635,7 +658,7 @@ export function createRoute(R, {
       if (frozen && priest.id === hitStopId) continue;
       const events = stepPriest(priest, dtMs, player);
       for (const event of events) {
-        if (event.type === 'drop') dropPriestLoot(priest);
+        if (event.type === 'drop') dropPriestLoot(priest, position);
       }
     }
     separatePriests(priests);
@@ -739,6 +762,49 @@ export function createRoute(R, {
       if (vitals.takeLowBark() || outcome.died) requestBark(subtitles, 'bark_low_hp');
       if (outcome.died) fall.forceDeath();
     }
+  }
+
+  function lootSnapshot(item) {
+    return {
+      id: item.id,
+      kind: item.kind,
+      value: item.value,
+      x: item.x,
+      y: item.y,
+      z: item.z,
+      phase: item.phase,
+      home: { x: item.home.x, y: item.home.y, z: item.home.z },
+      blocked: loot.blocked(item),
+      gate: loot.inGate(item),
+    };
+  }
+
+  function stepLoot(position, dtMs, canCollect) {
+    const gained = loot.step(dtMs, position, { alive: canCollect });
+    for (const item of gained) {
+      if (item.kind === 'soul') {
+        wallet.grant(item.value);
+        flareMs = 0;
+      } else if (item.kind === 'health') {
+        vitals.heal(item.value);
+      } else {
+        vitals.gainMp(item.value);
+      }
+    }
+    const souls = [];
+    const ground = [];
+    for (const item of loot.list()) {
+      if (item.kind === 'soul') {
+        const bob = item.phase === 'magnet' ? 0 : Math.sin(simMs * 0.006 + item.bob) * 0.05;
+        souls.push({ x: item.x, y: item.y + bob, z: item.z });
+      } else {
+        ground.push(item);
+      }
+    }
+    orbs.follow(souls);
+    orbs.step(dtMs);
+    priestView?.sync(priests);
+    pickupView?.sync(ground, simMs);
   }
 
   checkpoint.save(capture());
@@ -849,9 +915,7 @@ export function createRoute(R, {
         const result = fall.step(dtMs, vitals.hp(), godMode);
         if (result.event) finishFall(result);
         if (fall.busy()) {
-          orbs.step(dtMs);
-          priestView?.sync(priests);
-          pickupView?.sync(pickups.list(), simMs);
+          stepLoot(readTranslation(actor.body), dtMs, false);
           return 0;
         }
       }
@@ -873,8 +937,8 @@ export function createRoute(R, {
         cloud.playVent(readTranslation(actor.body));
       }
       const locked = ventBlocksCombat(vent);
-      const names = resolved.filter((item) => item.action !== 'contextmenu').map((item) => item.action);
-      if (names.length) actionText = names[names.length - 1];
+      const label = actionReadout(resolved);
+      if (label) actionText = label;
       const jumpEdge = resolved.some((item) => item.action === 'jump');
       const dodge = resolved.some((item) => item.action === 'dodge') && ventAllowsRoll(vent);
       const heavy = resolved.find((item) => item.action === 'heavy');
@@ -1025,12 +1089,6 @@ export function createRoute(R, {
       stepPriests(landed, dtMs, frozen);
       resolvePlayerHits(landed);
       resolvePriestHits(landed);
-      if (!vitals.dead()) {
-        for (const item of pickups.collect(landed)) {
-          if (item.kind === 'health') vitals.heal(VITALS.healthOrb);
-          else vitals.gainMp(VITALS.mpOrb);
-        }
-      }
       fall.note(landed);
       const b1 = braziers.find((item) => item.id === 'B1');
       if (!brazierMarked && b1 && actor.grounded && !vitals.dead() && !fall.busy()) {
@@ -1171,6 +1229,7 @@ export function createRoute(R, {
         const pulse = held >= 3 ? 0.75 + 0.25 * Math.sin(simMs * 0.012) : 1;
         urnC.mat.emissiveIntensity = stepLight * pulse;
       }
+      stepLoot(landed, dtMs, !vitals.dead());
       if (flareMs <= 500) flareMs += dtMs;
       const flare = flareMs < 150 ? 2 : flareMs < 350 ? 2 - (flareMs - 150) / 200 : 1;
       glaive.material.emissiveIntensity = 0.55 * flare * (vent.active ? 0.5 : 1);
@@ -1179,9 +1238,6 @@ export function createRoute(R, {
       cloud.setOrigin(position);
       cloud.setMotes(actions.charging() ? Math.max(actions.charge01(), 0.15) : 0);
       cloud.step(dtMs);
-      orbs.step(dtMs);
-      priestView?.sync(priests);
-      pickupView?.sync(pickups.list(), simMs);
       trailSamples.length = 0;
       if (visualPose.trail) {
         const tip = weaponTip(landed, motor.facing, visualPose);
@@ -1243,6 +1299,45 @@ export function createRoute(R, {
     },
     restoreState(state) {
       applySnapshot(state);
+    },
+    debugSpawnDrop(origin, spec = {}) {
+      const hint = readTranslation(actor.body);
+      const id = spec.id ?? 'drop';
+      const spawned = [];
+      if (spec.soul) {
+        spawned.push(loot.spawn(origin, { kind: 'soul', value: spec.soul, id: `${id}-soul` }, hint));
+      }
+      if (spec.health) {
+        spawned.push(loot.spawn(origin, { kind: 'health', value: VITALS.healthOrb, id: `${id}-health` }, hint));
+      }
+      if (spec.mp) {
+        spawned.push(loot.spawn(origin, { kind: 'mp', value: VITALS.mpOrb, id: `${id}-mp` }, hint));
+      }
+      return spawned.map(lootSnapshot);
+    },
+    debugLoot() {
+      return loot.list().map(lootSnapshot);
+    },
+    debugMovePriest(index, position) {
+      const priest = priests[index];
+      if (!priest || !position) return false;
+      priest.x = position.x;
+      priest.y = position.y ?? priest.y;
+      priest.z = position.z;
+      priest.kx = 0;
+      priest.kz = 0;
+      priest.knockMs = 0;
+      return true;
+    },
+    debugUrns() {
+      return urns.map((urn) => ({
+        id: urn.id,
+        broken: urn.broken,
+        value: urn.value,
+        x: urn.x,
+        y: urn.y,
+        z: urn.z,
+      }));
     },
     place(position) {
       teleportBody(actor.body, position);

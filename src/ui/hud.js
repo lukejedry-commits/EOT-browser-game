@@ -29,3 +29,23 @@ export function paintHud(root, state) {
   hud.classList.toggle('low', Boolean(state.low));
   if (fade) fade.style.opacity = String(state.fade ?? 0);
 }
+
+/**
+ * Bottom-right action line. Charge clears carry no `action`, so they must
+ * not replace a heavy that fired earlier in the same step.
+ * Heavies read `heavy T1` / `heavy T2` / `heavy T3`.
+ */
+export function actionReadout(actions) {
+  let label = null;
+  if (!actions) return null;
+  for (const item of actions) {
+    if (!item || typeof item.action !== 'string' || item.action === 'contextmenu') continue;
+    if (item.action === 'heavy') {
+      const tier = item.tier >= 3 ? 3 : item.tier === 2 ? 2 : 1;
+      label = `heavy T${tier}`;
+    } else {
+      label = item.action;
+    }
+  }
+  return label;
+}

@@ -67,6 +67,15 @@ export const BREAKABLES = [
   { id: 'coral', x: CORAL_WALL.x, z: CORAL_WALL.z, minTier: 3, reach: 2.8 },
 ];
 
+/**
+ * First open room past the colonnade gap. Full extents match the graybox
+ * solids. Soul and orb drops must not come to rest inside these.
+ */
+export const ARENA_BLOCKS = [
+  { id: 'past-gap-west', x: -6, y: 0.5, z: 52, w: 4, h: 1, d: 4 },
+  { id: 'past-gap-east', x: 4, y: 0.7, z: 56, w: 3, h: 1.4, d: 3 },
+];
+
 export const CRANK_AT = { x: 7.2, z: 73, reach: 2.2 };
 export const GATE_SLOT = { x: 0, z: 80.2, reach: 2.2 };
 /** East arena exit. Off the gate-camera rays. */
